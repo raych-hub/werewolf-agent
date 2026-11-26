@@ -1,0 +1,132 @@
+"""WerewolfAgent: the object the starter's runtime calls for every decision.
+
+Build step 1 (skeleton and safety net). The runtime calls ``create_agent()``
+once per game, in that game's own process, and then:
+
+- ``choose_action(state, context)`` whenever a move is due (a night kill, a seer
+  check, or a day vote), and
+- ``choose_message(state, context)`` during each day's discussion window. The
+  runtime calls it again after every new message, even after we end our turn,
+  so the agent sees the whole day's discussion.
+
+Both hooks catch every exception. An uncaught one stops this game's process
+for about a minute while the platform's timers play for us (README, "Writing
+your agent"), so a bug must cost one good decision, never the game.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+import traceback
+from typing import Any
+
+from altruagent import TERMINATE_MESSAGING, WithReasoning
+
+from . import config, policies
+from .gamelog import GameLog, NullLog
+from .memory import GameMemory, target_seat
+
+# Spectators see this text next to every move (README: WithReasoning), so it
+# never mentions our role, our fellow wolves or a seer result.
+PUBLIC_SUMMARY = {
+    "day_vote": "Vote based on the public votes, deaths and discussion.",
+    "night_wolf": "Night action.",
+    "night_seer": "Night action.",
+}
+
+
+class WerewolfAgent:
+    def __init__(self, *, log: bool | None = None) -> None:
+        self.memory = GameMemory()
+        if log is None:
+            log = os.environ.get("WEREWOLF_LOG", "1") != "0"
+        self._log_enabled = log
+        self._log: GameLog | NullLog | None = None
+        self.errors: list[str] = []
+
+    # ------------------------------------------------------------------ hooks
+
+    def choose_action(self, state: Any, context: Any) -> Any:
+        _require_werewolf(context)
+        started = time.monotonic()
+        legal = list(state.legal_actions)
+        try:
+            self.memory.update(state, context)
+            pick = self._decide(legal)
+            if pick not in legal:  # policies must return one of the offered actions
+                raise ValueError(f"policy returned {pick!r}, which is not a legal action")
+        except Exception as exc:  # noqa: BLE001 - see module docstring
+            self._record_error("choose_action", exc, context)
+            pick = policies.fallback_action(self.memory, legal)
+        self._logger(context).write(
+            "action",
+            day=self.memory.day,
+            sub_phase=self.memory.sub_phase,
+            legal=[a.label for a in legal],
+            chose=pick.label,
+            target=target_seat(pick),
+            seconds=round(time.monotonic() - started, 4),
+            state=_loggable_state(state),
+        )
+        summary = PUBLIC_SUMMARY.get(self.memory.sub_phase or "", "Decision based on the public record.")
+        return WithReasoning(pick, summary)
+
+    def choose_message(self, state: Any, context: Any) -> Any:
+        _require_werewolf(context)
+        try:
+            self.memory.update(state, context)
+            decision = TERMINATE_MESSAGING  # step 7 adds the approved message style
+        except Exception as exc:  # noqa: BLE001 - see module docstring
+            self._record_error("choose_message", exc, context)
+            decision = TERMINATE_MESSAGING
+        self._logger(context).write(
+            "message",
+            day=self.memory.day,
+            new_messages=[
+                {"seq": m.index, "sender": m.sender, "to": m.recipients, "text": m.content}
+                for m in (getattr(state, "new_messages", None) or [])
+            ],
+            sent=None if decision is TERMINATE_MESSAGING else {"text": decision.content, "to": decision.recipients},
+        )
+        return decision
+
+    # -------------------------------------------------------------- internals
+
+    def _decide(self, legal: list) -> Any:
+        sub_phase = self.memory.sub_phase
+        if sub_phase == "night_wolf":
+            return policies.choose_kill(self.memory, legal)
+        if sub_phase == "night_seer":
+            return policies.choose_check(self.memory, legal)
+        return policies.choose_vote(self.memory, legal)
+
+    def _logger(self, context: Any) -> GameLog | NullLog:
+        if self._log is None:
+            if self._log_enabled:
+                self._log = GameLog(getattr(context, "session_id", None), getattr(context, "seat_position", None))
+            else:
+                self._log = NullLog()
+        return self._log
+
+    def _record_error(self, where: str, exc: Exception, context: Any) -> None:
+        text = f"{where}: {exc!r}"
+        self.errors.append(text)
+        self._logger(context).write("error", where=where, error=repr(exc), trace=traceback.format_exc(limit=5))
+
+
+def _require_werewolf(context: Any) -> None:
+    """This agent only plays Werewolf. A Pokémon game reaching it is a setup
+    mistake (run the Pokémon agent in its own process), so say so loudly."""
+    game_type = getattr(context, "game_type", None)
+    if game_type and game_type != config.GAME_TYPE:
+        raise RuntimeError(
+            f"This is the Werewolf agent, but it was given a {game_type!r} game. "
+            "Run your Pokémon agent for Pokémon games, in its own process."
+        )
+
+
+def _loggable_state(state: Any) -> dict:
+    raw = dict(getattr(state, "raw", None) or {})
+    raw.pop("legal_actions", None)  # logged separately as labels
+    return {"phase": getattr(state, "phase", None), "observation": getattr(state, "observation", ""), "raw": raw}

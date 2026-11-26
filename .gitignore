@@ -29,3 +29,7 @@ htmlcov/
 .vscode/
 .idea/
 .DS_Store
+
+# Werewolf agent: per-game decision logs and simulator output
+logs/
+sim_results/
