@@ -15,6 +15,27 @@ class SafetyNetAgent(WerewolfAgent):
     def _decide(self, legal: list):
         return policies.fallback_action(self.memory, legal)
 
+    def choose_message(self, state, context):
+        from altruagent import TERMINATE_MESSAGING
+
+        self.memory.update(state, context)
+        return TERMINATE_MESSAGING
+
 
 def safety_net() -> SafetyNetAgent:
     return SafetyNetAgent()
+
+
+class SilentAgent(WerewolfAgent):
+    """Our full strategy (steps 3-6) but no discussion messages: ends every
+    discussion turn at once. Used to measure what step 7's messages add."""
+
+    def choose_message(self, state, context):
+        from altruagent import TERMINATE_MESSAGING
+
+        self.memory.update(state, context)
+        return TERMINATE_MESSAGING
+
+
+def silent() -> SilentAgent:
+    return SilentAgent()
