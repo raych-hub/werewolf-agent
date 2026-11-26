@@ -80,14 +80,32 @@ def village_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> 
 
 
 def wolf_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
-    allies = memory.allies
-    candidates = [s for s in seats if s not in allies] or seats
+    return wolf_pick(memory, a, wolf_ranked_targets(memory, a, seats))
+
+
+def wolf_ranked_targets(memory: GameMemory, a: Assessment, seats: list[int]) -> list[int]:
+    """Non-allies, best target first: whoever the table points at hardest
+    (judged as a villager would on a tie), or the biggest threat when the
+    table points at nobody yet."""
+    candidates = [s for s in seats if s not in memory.allies] or seats
     heat = a.talk.heat_today
     if any(heat.get(s, 0) > 0 for s in candidates):
-        # Vote with the table: the non-ally it is pointing at hardest.
-        return max(candidates, key=lambda s: (heat.get(s, 0), -s))
+        return sorted(candidates, key=lambda s: (heat.get(s, 0), a.suspicion.get(s, 0), -s), reverse=True)
     threats = kill_scores(memory, a, candidates)
-    return max(candidates, key=lambda s: (threats[s], -s))
+    return sorted(candidates, key=lambda s: (threats[s], -s), reverse=True)
+
+
+def wolf_pick(memory: GameMemory, a: Assessment, ranked: list[int]) -> int:
+    """Go with a clear crowd; on a split table, take the suspect matching our
+    place among the living wolves, so fellow wolves don't act as a pair."""
+    if not config.WOLF_SPLIT_VOTES or len(ranked) < 2:
+        return ranked[0]
+    heat = a.talk.heat_today
+    top, second = heat.get(ranked[0], 0), heat.get(ranked[1], 0)
+    if top > 0 and top >= config.WOLF_CROWD_RATIO * second:
+        return ranked[0]
+    pack = sorted({memory.my_seat} | {s for s in memory.allies if s in memory.alive})
+    return ranked[min(pack.index(memory.my_seat), len(ranked) - 1)]
 
 
 # --------------------------------------------------------------- night: seer

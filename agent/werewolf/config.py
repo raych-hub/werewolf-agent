@@ -45,6 +45,13 @@ SUSPICION = {
 # already naming, so the village's votes don't split (guide section 4).
 CLOSE_CALL = 0.15
 
+# Wolf vote-split (guide section 6: "don't vote with your ally every time").
+# When the table clearly agrees (top suspect's heat >= WOLF_CROWD_RATIO x the
+# next one's), wolves go with the crowd. Otherwise they divide the top
+# suspects by seat order, so fellow wolves don't vote and accuse as a pair.
+WOLF_SPLIT_VOTES = True
+WOLF_CROWD_RATIO = 2.0
+
 # Wolf night-kill weights (strategy guide, section 6).
 KILL = {
     "claimed_seer": 10.0,

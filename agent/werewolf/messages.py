@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from . import config
 from .memory import SEER, WOLF, GameMemory
-from .policies import seer_should_claim, village_vote_target, wolf_kill_target
+from .policies import seer_should_claim, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment
 
 
@@ -152,8 +152,8 @@ def _public_target(memory: GameMemory, a: Assessment) -> int | None:
         seats = [s for s in seats if s not in memory.allies]
         if not seats:
             return None
-        # A seat the table already doubts, judged as a villager would.
-        return max(seats, key=lambda s: (a.talk.heat_today.get(s, 0), a.suspicion.get(s, 0), -s))
+        # Same choice as our vote, so we vote for whoever we named.
+        return wolf_pick(memory, a, wolf_ranked_targets(memory, a, seats))
     return village_vote_target(memory, a, seats) if seats else None
 
 

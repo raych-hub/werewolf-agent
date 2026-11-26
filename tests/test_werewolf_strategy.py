@@ -170,3 +170,22 @@ def test_wolf_kills_whoever_votes_against_wolves():
     m = memory(role="wolf", allies={4}, dead={9: ("wolf", "vote", 1)}, votes=[(1, {6: 9, 7: 9, 8: 1}, 9)])
     kill = policies.choose_kill(m, [LegalAction(str(s), f"Kill Player{s}", {}) for s in (1, 6, 7, 8)])
     assert seat_of(kill) in (6, 7)
+
+
+def test_wolves_divide_a_split_table_by_seat_order(monkeypatch):
+    talk = [say(2, "Vote Player6."), say(3, "Vote Player8.")]
+    low = memory(role="wolf", me=0, allies={4}, messages=talk)
+    high = memory(role="wolf", me=4, allies={0}, messages=talk)
+    options = votes_for([1, 2, 3, 5, 6, 7, 8])
+    first, second = seat_of(policies.choose_vote(low, options)), seat_of(policies.choose_vote(high, options))
+    assert {first, second} == {6, 8}  # different targets, neither a wolf
+    monkeypatch.setattr("agent.werewolf.config.WOLF_SPLIT_VOTES", False)
+    assert seat_of(policies.choose_vote(low, options)) == seat_of(policies.choose_vote(high, options))
+
+
+def test_wolves_follow_a_clear_crowd_together():
+    talk = [say(2, "Vote Player6."), say(3, "Vote Player6."), say(5, "Vote Player6."), say(7, "Vote Player8.")]
+    low = memory(role="wolf", me=0, allies={4}, messages=talk)
+    high = memory(role="wolf", me=4, allies={0}, messages=talk)
+    options = votes_for([1, 2, 3, 5, 6, 7, 8])
+    assert seat_of(policies.choose_vote(low, options)) == seat_of(policies.choose_vote(high, options)) == 6
