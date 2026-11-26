@@ -104,6 +104,7 @@ class WerewolfAgent:
             ],
             sent=None if decision is TERMINATE_MESSAGING else {"text": decision.content, "to": decision.recipients},
             blocked=blocked,
+            state=_loggable_state(state),  # full state, so real games can become test fixtures
         )
         return decision
 

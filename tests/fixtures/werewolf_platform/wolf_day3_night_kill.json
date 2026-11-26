@@ -1,0 +1,131 @@
+{
+ "source": "AltruAgent Testing match, 7-seat self-play, 2026-11-26",
+ "raw": {
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "game_type": "werewolf",
+  "runtime_adapter": "openspiel",
+  "status": "in_progress",
+  "state_version": 16,
+  "observation": "=== Werewolf ===\nYour role: WOLF\nYour fellow wolves: Player2\n\nDay 3 | phase night_wolf | alive 4/7\nLiving: Player3, Player4, Player5, Player6\nDead:\n  day 1: Player0 was villager (eliminated by vote)\n  day 2: Player1 was villager (killed at night)\n  day 2: Player2 was wolf (eliminated by vote)\nDay 1 vote: Player0 -> Player1, Player1 -> Player0, Player2 -> Player0, Player3 -> Player0, Player4 -> Player1, Player5 -> Player0, Player6 -> Player0 — Player0 eliminated by vote\nDay 2 vote: Player2 -> Player3, Player3 -> Player2, Player4 -> Player2, Player5 -> Player2, Player6 -> Player3 — Player2 eliminated by vote",
+  "phase": "moving",
+  "messaging_enabled": true,
+  "eliminated": false,
+  "terminated_messaging": [],
+  "messaging_deadline": null,
+  "messaging_seconds_left": null,
+  "new_messages": [],
+  "current_actor": {
+   "agent_id": "00000000-0000-0000-0000-000000000001",
+   "position": 6
+  },
+  "is_current_actor": true,
+  "is_terminal": false,
+  "legal_action_count": 3,
+  "your_position": 6,
+  "players": [
+   {
+    "position": 0,
+    "name": "TeamA (Player0, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000002"
+   },
+   {
+    "position": 1,
+    "name": "TeamA (Player1, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000003"
+   },
+   {
+    "position": 2,
+    "name": "TeamA (Player2, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000004"
+   },
+   {
+    "position": 3,
+    "name": "TeamA (Player3, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000005"
+   },
+   {
+    "position": 4,
+    "name": "TeamA (Player4, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000006"
+   },
+   {
+    "position": 5,
+    "name": "TeamA (Player5, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000007"
+   },
+   {
+    "position": 6,
+    "name": "TeamA (Player6, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000001"
+   }
+  ],
+  "game_state": {
+   "day": 3,
+   "phase": "night_wolf",
+   "alive": [
+    "TeamA (Player3, Self-hosted)",
+    "TeamA (Player4, Self-hosted)",
+    "TeamA (Player5, Self-hosted)",
+    "TeamA (Player6, Self-hosted)"
+   ],
+   "dead": [
+    {
+     "day": 1,
+     "player": "TeamA (Player0, Self-hosted)",
+     "role": "villager",
+     "cause": "vote"
+    },
+    {
+     "day": 2,
+     "player": "TeamA (Player1, Self-hosted)",
+     "role": "villager",
+     "cause": "night_kill"
+    },
+    {
+     "day": 2,
+     "player": "TeamA (Player2, Self-hosted)",
+     "role": "wolf",
+     "cause": "vote"
+    }
+   ],
+   "vote_history": [
+    {
+     "day": 1,
+     "votes": {
+      "TeamA (Player0, Self-hosted)": "TeamA (Player1, Self-hosted)",
+      "TeamA (Player1, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player2, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player3, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player4, Self-hosted)": "TeamA (Player1, Self-hosted)",
+      "TeamA (Player5, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player6, Self-hosted)": "TeamA (Player0, Self-hosted)"
+     },
+     "eliminated": "TeamA (Player0, Self-hosted)"
+    },
+    {
+     "day": 2,
+     "votes": {
+      "TeamA (Player2, Self-hosted)": "TeamA (Player3, Self-hosted)",
+      "TeamA (Player3, Self-hosted)": "TeamA (Player2, Self-hosted)",
+      "TeamA (Player4, Self-hosted)": "TeamA (Player2, Self-hosted)",
+      "TeamA (Player5, Self-hosted)": "TeamA (Player2, Self-hosted)",
+      "TeamA (Player6, Self-hosted)": "TeamA (Player3, Self-hosted)"
+     },
+     "eliminated": "TeamA (Player2, Self-hosted)"
+    }
+   ],
+   "winner": null
+  },
+  "next_actions": [
+   {
+    "tool": "play_action",
+    "hint": "Pick one of legal_actions.actions and pass its `input`."
+   }
+  ]
+ },
+ "legal": [
+  "Kill Player3",
+  "Kill Player4",
+  "Kill Player5"
+ ]
+}

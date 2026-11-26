@@ -1,0 +1,190 @@
+{
+ "source": "AltruAgent Testing match, 7-seat self-play, 2026-11-26 (real messages on this seat's real day-2 state)",
+ "raw": {
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "game_type": "werewolf",
+  "runtime_adapter": "openspiel",
+  "status": "in_progress",
+  "state_version": 12,
+  "observation": "=== Werewolf ===\nYour role: VILLAGER\nYou do not know anyone else's role.\n\nDay 2 | phase day_vote | alive 5/7\nLiving: Player2, Player3, Player4, Player5, Player6\nDead:\n  day 1: Player0 was villager (eliminated by vote)\n  day 2: Player1 was villager (killed at night)\nDay 1 vote: Player0 -> Player1, Player1 -> Player0, Player2 -> Player0, Player3 -> Player0, Player4 -> Player1, Player5 -> Player0, Player6 -> Player0 — Player0 eliminated by vote",
+  "phase": "messaging",
+  "messaging_enabled": true,
+  "eliminated": false,
+  "terminated_messaging": [],
+  "messaging_deadline": null,
+  "messaging_seconds_left": null,
+  "new_messages": [
+   {
+    "seq": 16,
+    "sender": 3,
+    "recipients": [],
+    "content": "I'm voting Player2. On day 1 they voted for Player0, who was a villager. Who backs this?",
+    "type": "chat"
+   },
+   {
+    "seq": 17,
+    "sender": 6,
+    "recipients": [],
+    "content": "I'm voting Player3. On day 1 they voted for Player0, who was a villager. Who backs this?",
+    "type": "chat"
+   },
+   {
+    "seq": 18,
+    "sender": 2,
+    "recipients": [],
+    "content": "I'm voting Player3. On day 1 they voted for Player0, who was a villager. Who backs this?",
+    "type": "chat"
+   },
+   {
+    "seq": 19,
+    "sender": 4,
+    "recipients": [],
+    "content": "I'm the seer. Night 1: Player0 villager. Night 2: Player1 villager.",
+    "type": "chat"
+   },
+   {
+    "seq": 20,
+    "sender": 5,
+    "recipients": [],
+    "content": "I'm voting Player2. On day 1 they voted for Player0, who was a villager. Who backs this?",
+    "type": "chat"
+   },
+   {
+    "seq": 22,
+    "sender": 4,
+    "recipients": [],
+    "content": "",
+    "type": "chat"
+   },
+   {
+    "seq": 23,
+    "sender": 3,
+    "recipients": [],
+    "content": "Check my votes: day 1 Player0. Judge me on those, not on who is loudest.",
+    "type": "chat"
+   },
+   {
+    "seq": 25,
+    "sender": 5,
+    "recipients": [],
+    "content": "",
+    "type": "chat"
+   },
+   {
+    "seq": 26,
+    "sender": 6,
+    "recipients": [],
+    "content": "",
+    "type": "chat"
+   },
+   {
+    "seq": 27,
+    "sender": 3,
+    "recipients": [],
+    "content": "",
+    "type": "chat"
+   },
+   {
+    "seq": 28,
+    "sender": 2,
+    "recipients": [],
+    "content": "Check my votes: day 1 Player0. Judge me on those, not on who is loudest.",
+    "type": "chat"
+   }
+  ],
+  "current_actor": {
+   "agent_id": "00000000-0000-0000-0000-000000000005",
+   "position": 3
+  },
+  "is_current_actor": true,
+  "is_terminal": false,
+  "legal_action_count": 5,
+  "your_position": 3,
+  "players": [
+   {
+    "position": 0,
+    "name": "TeamA (Player0, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000002"
+   },
+   {
+    "position": 1,
+    "name": "TeamA (Player1, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000003"
+   },
+   {
+    "position": 2,
+    "name": "TeamA (Player2, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000004"
+   },
+   {
+    "position": 3,
+    "name": "TeamA (Player3, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000005"
+   },
+   {
+    "position": 4,
+    "name": "TeamA (Player4, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000006"
+   },
+   {
+    "position": 5,
+    "name": "TeamA (Player5, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000007"
+   },
+   {
+    "position": 6,
+    "name": "TeamA (Player6, Self-hosted)",
+    "agent_id": "00000000-0000-0000-0000-000000000001"
+   }
+  ],
+  "game_state": {
+   "day": 2,
+   "phase": "day_vote",
+   "alive": [
+    "TeamA (Player2, Self-hosted)",
+    "TeamA (Player3, Self-hosted)",
+    "TeamA (Player4, Self-hosted)",
+    "TeamA (Player5, Self-hosted)",
+    "TeamA (Player6, Self-hosted)"
+   ],
+   "dead": [
+    {
+     "day": 1,
+     "player": "TeamA (Player0, Self-hosted)",
+     "role": "villager",
+     "cause": "vote"
+    },
+    {
+     "day": 2,
+     "player": "TeamA (Player1, Self-hosted)",
+     "role": "villager",
+     "cause": "night_kill"
+    }
+   ],
+   "vote_history": [
+    {
+     "day": 1,
+     "votes": {
+      "TeamA (Player0, Self-hosted)": "TeamA (Player1, Self-hosted)",
+      "TeamA (Player1, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player2, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player3, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player4, Self-hosted)": "TeamA (Player1, Self-hosted)",
+      "TeamA (Player5, Self-hosted)": "TeamA (Player0, Self-hosted)",
+      "TeamA (Player6, Self-hosted)": "TeamA (Player0, Self-hosted)"
+     },
+     "eliminated": "TeamA (Player0, Self-hosted)"
+    }
+   ],
+   "winner": null
+  },
+  "next_actions": [
+   {
+    "tool": "play_action",
+    "hint": "Pick one of legal_actions.actions and pass its `input`."
+   }
+  ],
+  "updated": true
+ },
+ "legal": []
+}
