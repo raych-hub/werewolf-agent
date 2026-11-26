@@ -1,31 +1,45 @@
-"""Decision policies for each Werewolf sub-phase.
+"""Decision policies for each Werewolf sub-phase (build steps 4-6).
 
-Build step 1 puts only the safety-net fallback here. Steps 3-6 (suspicion,
-villager vote, seer, wolf) replace ``choose_vote``/``choose_check``/
-``choose_kill`` with real strategy; the fallback stays as the last resort.
+- Villager and seer day vote (step 4, guide section 4): a trusted wolf result
+  first, then the most suspicious seat, preferring the seat the table already
+  names when the call is close. Never abstain (official strategy and our guide
+  agree that a day without an elimination helps the wolves).
+- Seer night check (step 5, guide section 5): the most suspicious seat we have
+  not checked, preferring a seat the table is talking about. ``seer_should_claim``
+  is the claim rule step 7's messages use.
+- Wolf (step 6, guide section 6): the night kill goes to the biggest threat
+  (claimed seer, players who vote or speak against wolves), following an
+  ally's private request when we have no strong reason not to. By day a wolf
+  votes with the table, never for an ally.
+
+``fallback_action`` is the safety net from step 1 and must never raise.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from .memory import WOLF, GameMemory, target_seat
+from . import config
+from .memory import SEER, WOLF, GameMemory, target_seat
+from .scoring import CONTESTED, CREDIBLE, Assessment, assess, kill_scores
 
 
 def _targets(legal_actions: list) -> list:
     return [a for a in legal_actions if target_seat(a) is not None]
 
 
+def _by_seat(legal_actions: list) -> dict[int, Any]:
+    return {target_seat(a): a for a in _targets(legal_actions)}
+
+
 def fallback_action(memory: GameMemory | None, legal_actions: list) -> Any:
-    """A legal move that never raises. Never abstains by day (the official
-    strategy and our guide agree a no-elimination day helps the wolves), and a
-    wolf never votes for a fellow wolf."""
+    """A legal move that never raises. Never abstains by day, and a wolf never
+    votes for a fellow wolf."""
     try:
         targets = _targets(legal_actions)
         if memory is not None and memory.role == WOLF:
             targets = [a for a in targets if target_seat(a) not in memory.allies] or targets
         if memory is not None and memory.seer_results:
-            # A seer never re-checks or votes for a seat it knows is a villager.
             unknown = [a for a in targets if memory.seer_results.get(target_seat(a)) != "villager"]
             targets = unknown or targets
         return (targets or legal_actions)[0]
@@ -33,13 +47,90 @@ def fallback_action(memory: GameMemory | None, legal_actions: list) -> Any:
         return legal_actions[0]
 
 
-def choose_vote(memory: GameMemory, legal_actions: list) -> Any:
-    return fallback_action(memory, legal_actions)
+# ------------------------------------------------------------------ day vote
 
 
-def choose_check(memory: GameMemory, legal_actions: list) -> Any:
-    return fallback_action(memory, legal_actions)
+def choose_vote(memory: GameMemory, legal_actions: list, assessment: Assessment | None = None) -> Any:
+    options = _by_seat(legal_actions)
+    if not options:
+        return legal_actions[0]  # only abstain is offered
+    a = assessment or assess(memory)
+    if memory.role == WOLF:
+        return options[wolf_vote_target(memory, a, list(options))]
+    return options[village_vote_target(memory, a, list(options))]
 
 
-def choose_kill(memory: GameMemory, legal_actions: list) -> Any:
-    return fallback_action(memory, legal_actions)
+def village_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
+    known_wolves = [s for s in seats if a.trusted.get(s) == WOLF or memory.known_role(s) == WOLF]
+    if known_wolves:
+        return max(known_wolves, key=lambda s: (a.talk.heat_today.get(s, 0), -s))
+    candidates = [s for s in seats if a.trusted.get(s) != "villager"] or seats
+    top = max(a.suspicion.get(s, 0) for s in candidates)
+    close = [s for s in candidates if a.suspicion.get(s, 0) >= top * (1 - config.CLOSE_CALL)]
+    # Among close calls, back the seat the table already names; then the lower seat.
+    return max(close, key=lambda s: (a.talk.heat_today.get(s, 0), a.suspicion.get(s, 0), -s))
+
+
+def wolf_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
+    allies = memory.allies
+    candidates = [s for s in seats if s not in allies] or seats
+    heat = a.talk.heat_today
+    if any(heat.get(s, 0) > 0 for s in candidates):
+        # Vote with the table: the non-ally it is pointing at hardest.
+        return max(candidates, key=lambda s: (heat.get(s, 0), -s))
+    threats = kill_scores(memory, a, candidates)
+    return max(candidates, key=lambda s: (threats[s], -s))
+
+
+# --------------------------------------------------------------- night: seer
+
+
+def choose_check(memory: GameMemory, legal_actions: list, assessment: Assessment | None = None) -> Any:
+    options = _by_seat(legal_actions)
+    if not options:
+        return legal_actions[0]
+    a = assessment or assess(memory)
+    unchecked = [s for s in options if s not in memory.seer_results and memory.known_role(s) is None] or list(options)
+    best = max(unchecked, key=lambda s: (a.suspicion.get(s, 0), a.talk.heat_today.get(s, 0), -s))
+    return options[best]
+
+
+def seer_should_claim(memory: GameMemory, assessment: Assessment | None = None) -> bool:
+    """Guide section 5, "When to claim"."""
+    if memory.role != SEER or not memory.seer_results:
+        return False
+    a = assessment or assess(memory)
+    if any(r == WOLF and s in memory.alive for s, r in memory.seer_results.items()):
+        return True  # found a living wolf: claim today
+    if any(seat != memory.my_seat for seat in a.talk.claims):
+        return True  # someone else claims seer: counter-claim
+    if memory.margin <= 2:
+        return True  # the village cannot afford a wrong vote
+    heat = a.talk.heat_today
+    if heat and memory.my_seat in heat and heat[memory.my_seat] >= max(heat.values()):
+        return True  # we are about to be voted out
+    return (memory.day or 1) >= 2  # only villagers found: wait one day, then share
+
+
+# -------------------------------------------------------------- night: wolf
+
+
+def choose_kill(memory: GameMemory, legal_actions: list, assessment: Assessment | None = None) -> Any:
+    options = _by_seat(legal_actions)
+    if not options:
+        return legal_actions[0]
+    a = assessment or assess(memory)
+    return options[wolf_kill_target(memory, a, list(options))]
+
+
+def wolf_kill_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
+    scores = kill_scores(memory, a, seats)
+    best = max(seats, key=lambda s: (scores[s], -s))
+    claimed_seer = best in a.talk.claims and a.claim_status.get(best) in (CREDIBLE, CONTESTED)
+    if not claimed_seer:
+        # Agree with an ally's private request: a split kill goes to the lower
+        # seat, not the better idea, so agreement matters more than our ranking.
+        for request in reversed(a.talk.ally_kill_requests):
+            if request in seats:
+                return request
+    return best
