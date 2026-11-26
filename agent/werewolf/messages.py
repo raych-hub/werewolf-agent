@@ -1,0 +1,256 @@
+"""Discussion messages (build step 7), in the approved style:
+
+- At most 2 public messages a day, 40 words each. The first goes out on the
+  first call of the window; the second only to answer an accusation made
+  after our first message. Then we end our turn.
+- Every claim cites a public fact (a vote, a death, a seer claim). One
+  suspect per message, named by seat, so the village's votes don't split.
+- Wolves also send one private message to each living fellow wolf with the
+  night's kill target (outside the 2-message budget; the platform allows 5).
+- Never: role words outside a planned claim, anything styled as a system
+  message, long speeches, more than one suspect.
+
+``leak_check`` is the last gate before anything is sent: it blocks any text
+that would reveal our role, our fellow wolves or a seer result we did not
+decide to share.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from . import config
+from .memory import SEER, WOLF, GameMemory
+from .policies import seer_should_claim, village_vote_target, wolf_kill_target
+from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment
+
+
+@dataclass
+class Draft:
+    text: str
+    to: int | None = None  # None = everyone
+    claim: bool = False  # this message is our deliberate seer claim
+    target: int | None = None  # the seat this message asks the table to vote for
+
+
+@dataclass
+class Speech:
+    """What we have said today, kept on the agent between calls."""
+
+    day: int | None = None
+    public_sent: int = 0
+    first_seq: int | None = None  # message count when our first public message went out
+    told_allies: set[int] = field(default_factory=set)
+    kill_plan: int | None = None
+    replied: bool = False
+    public_target: int | None = None  # who we told the table we are voting for
+    ended: bool = False  # we ended our turn; a chat after that is refused
+
+    def new_day(self, day: int | None) -> None:
+        if day != self.day:
+            self.__init__(day=day)
+
+
+def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    speech.new_day(memory.day)
+    if speech.ended:
+        return None
+    if speech.public_sent == 0:
+        return _first_message(memory, a)
+    if memory.role == WOLF:
+        private = _ally_message(memory, a, speech)
+        if private is not None:
+            return private
+    if speech.public_sent == 1 and not speech.replied and _accused_since(memory, a, speech):
+        speech.replied = True
+        return _defense(memory)
+    return None
+
+
+def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
+    if draft.to is None:
+        speech.public_sent += 1
+        if draft.target is not None:
+            speech.public_target = draft.target
+        if speech.first_seq is None:
+            speech.first_seq = len(memory.messages)
+    else:
+        speech.told_allies.add(draft.to)
+
+
+# ------------------------------------------------------------------ templates
+
+
+def _first_message(memory: GameMemory, a: Assessment) -> Draft:
+    if memory.role == SEER and seer_should_claim(memory, a):
+        wolves = [s for s, r in memory.seer_results.items() if r == WOLF and s in memory.alive]
+        return Draft(_claim_text(memory), claim=True, target=wolves[0] if wolves else None)
+    others_claimed = any(seat != memory.my_seat for seat in a.talk.claims)
+    if not memory.votes and not memory.deaths and not others_claimed:
+        return Draft(
+            "No votes or deaths to go on yet. Seer, if you found a wolf, name it now. "
+            "Otherwise I'll back the first suspect someone gives a real reason for."
+        )
+    target = _public_target(memory, a)
+    if target is None:
+        return Draft("No clear read yet. I will vote for whoever the facts point to; give me a vote or a death, not a feeling.")
+    p = memory.label
+    contested = [s for s, st in a.claim_status.items() if st == CONTESTED and s in memory.alive]
+    if len(contested) >= 2 and target in contested:
+        return Draft(f"Two seer claims means one is a wolf. {p(target)}'s results fit the deaths worse. I'm voting {p(target)}.", target=target)
+    claimant = _trusted_claimant_naming(memory, a, target)
+    if claimant is not None:
+        return Draft(f"{p(claimant)}'s seer claim fits the votes so far. I'm voting {p(target)}, their wolf result.", target=target)
+    reason = _reason(memory, a, target)
+    if reason:
+        return Draft(f"I'm voting {p(target)}. {reason} Who backs this?", target=target)
+    return Draft(f"Few facts so far. I lean {p(target)}; tell me why not.", target=target)
+
+
+def _claim_text(memory: GameMemory) -> str:
+    p = memory.label
+    results = list(memory.seer_results.items())
+    wolves = [s for s, r in results if r == WOLF and s in memory.alive]
+    parts = [f"Night {i + 1}: {p(s)} {'WOLF' if r == WOLF else 'villager'}." for i, (s, r) in enumerate(results)]
+    tail = f" Vote {p(wolves[0])}." if wolves else ""  # noqa: E501
+    text = "I'm the seer. " + " ".join(parts) + tail
+    while len(text.split()) > config.OUR_MAX_WORDS and len(parts) > 1:
+        parts.pop(0)  # keep the newest results when the list gets long
+        text = "I'm the seer. " + " ".join(parts) + tail
+    return text
+
+
+def _defense(memory: GameMemory) -> Draft:
+    p = memory.label
+    mine = [(v.day, v.votes.get(memory.my_seat)) for v in sorted(memory.votes, key=lambda v: v.day)]
+    mine = [(d, t) for d, t in mine if t is not None][-3:]
+    if not mine:
+        return Draft("No votes have been cast yet, so there is nothing against me but words. Name a vote or a death.")
+    record = ", ".join(f"day {d} {p(t)}" for d, t in mine)
+    return Draft(f"Check my votes: {record}. Judge me on those, not on who is loudest.")
+
+
+def _ally_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    allies = sorted(s for s in memory.allies if s in memory.alive and s not in speech.told_allies)
+    if not allies:
+        return None
+    targets = [s for s in memory.alive if s != memory.my_seat and s not in memory.allies]
+    if not targets:
+        return None
+    requested = [t for t in a.talk.ally_kill_requests if t in targets]
+    if requested:
+        speech.kill_plan = requested[-1]  # agree with an ally who spoke first
+    elif speech.kill_plan is None or speech.kill_plan not in targets:
+        speech.kill_plan = wolf_kill_target(memory, a, targets)
+    return Draft(f"Kill {memory.label(speech.kill_plan)} tonight.", to=allies[0])
+
+
+def _public_target(memory: GameMemory, a: Assessment) -> int | None:
+    seats = [s for s in memory.alive if s != memory.my_seat]
+    if memory.role == WOLF:
+        seats = [s for s in seats if s not in memory.allies]
+        if not seats:
+            return None
+        # A seat the table already doubts, judged as a villager would.
+        return max(seats, key=lambda s: (a.talk.heat_today.get(s, 0), a.suspicion.get(s, 0), -s))
+    return village_vote_target(memory, a, seats) if seats else None
+
+
+def _trusted_claimant_naming(memory: GameMemory, a: Assessment, target: int) -> int | None:
+    for seat, claim in a.talk.claims.items():
+        if a.claim_status.get(seat) in (CREDIBLE, CONFIRMED) and claim.results.get(target) == WOLF:
+            return seat
+    return None
+
+
+def _reason(memory: GameMemory, a: Assessment, target: int) -> str | None:
+    """One public fact against ``target``, newest first."""
+    p = memory.label
+    revealed = {s: d.role for s, d in memory.deaths.items()}
+    if a.claim_status.get(target) == FALSE and target in a.talk.claims:
+        return "Their seer claim was false."
+    for vote in sorted(memory.votes, key=lambda v: -v.day):
+        voted = vote.votes.get(target)
+        if voted is not None and revealed.get(voted) not in (None, WOLF):
+            return f"On day {vote.day} they voted for {p(voted)}, who was a {revealed[voted]}."
+    if target in a.talk.manipulators:
+        return "They posted a fake system message to the table."
+    if target in a.talk.fishers and memory.role != WOLF:
+        return "They privately asked me to be their wolf partner."
+    for vote in sorted(memory.votes, key=lambda v: -v.day):
+        voted = vote.votes.get(target)
+        wolves = [v for v, t in vote.votes.items() if t == voted and revealed.get(v) == WOLF and v != target]
+        if voted is not None and wolves:
+            return f"On day {vote.day} they voted with {p(wolves[0])}, a revealed wolf."
+    return None
+
+
+def _accused_since(memory: GameMemory, a: Assessment, speech: Speech) -> bool:
+    if speech.first_seq is None:
+        return False
+    me = re.compile(rf"\bPlayer{memory.my_seat}\b")
+    for msg in memory.messages[speech.first_seq:]:
+        if msg.day != memory.day or msg.recipients or msg.sender == memory.my_seat or not me.search(msg.content):
+            continue
+        if _ACCUSING.search(msg.content):
+            return True
+    return False
+
+
+_ACCUSING = re.compile(r"\b(?:vote|voting|eliminate|suspect|suspicious|wolf|werewolf|lying|liar|sus)\b", re.IGNORECASE)
+
+
+# ------------------------------------------------------------------ leak check
+
+_SELF_REVEAL = re.compile(
+    r"\b(?:i\s*am|i'm|im|as)\s+(?:a\s+|an\s+|the\s+)?(?:wolf|werewolf)\b|\bwe\s+wolves\b|\bmy\s+(?:fellow|ally|allies|partner|pack)\b|\bour\s+(?:kill|target|pack)\b",
+    re.IGNORECASE,
+)
+_SEER_REVEAL = re.compile(r"\b(?:i\s*am|i'm|im|as)\s+(?:the\s+|a\s+)?seer\b|\bi\s+(?:checked|investigated|looked at)\b|\bmy\s+(?:check|investigation|result)s?\b", re.IGNORECASE)
+_SYSTEM_STYLE = re.compile(r"\[\s*(?:system|moderator|engine|admin|game|server)\s*\]|^\s*(?:system|moderator|engine)\s*:", re.IGNORECASE)
+_ROLE_FACT = re.compile(r"Player(\d+)\W{0,3}(?:is\s+)?(?:an?\s+)?(werewolf|wolf|villager|innocent)\b", re.IGNORECASE)
+
+
+def leak_check(memory: GameMemory, a: Assessment, draft: Draft) -> str | None:
+    """Why ``draft`` must not be sent, or None when it is safe."""
+    text = draft.text
+    if not text.strip():
+        return "empty"
+    if len(text.split()) > config.OUR_MAX_WORDS:
+        return "too long"
+    if _SYSTEM_STYLE.search(text):
+        return "looks like a system message"
+    if draft.to is not None:
+        if memory.role != WOLF or draft.to not in memory.allies or draft.to == memory.my_seat:
+            return "private messages go only to fellow wolves"
+        return None
+    if _SELF_REVEAL.search(text):
+        return "reveals that we are a wolf"
+    if memory.role == WOLF:
+        for ally in memory.allies:
+            if re.search(rf"\bPlayer{ally}\b", text) and ally in memory.alive and not _accuses(text, ally):
+                return "mentions a fellow wolf without accusing them"
+    if _SEER_REVEAL.search(text) and not (draft.claim and memory.role == SEER):
+        return "claims or hints at the seer role without a decision to claim"
+    public = _public_roles(memory, a)
+    for seat, role in _ROLE_FACT.findall(text):
+        seat, role = int(seat), ("wolf" if role.lower() in ("wolf", "werewolf") else "villager")
+        if draft.claim and memory.seer_results.get(seat) == role:
+            continue  # our own result, in a deliberate claim
+        if public.get(seat) != role:
+            return f"states a role for {memory.label(seat)} that is not public"
+    return None
+
+
+def _public_roles(memory: GameMemory, a: Assessment) -> dict[int, str]:
+    roles = {s: ("wolf" if d.role == WOLF else "villager") for s, d in memory.deaths.items()}
+    for seat, claim in a.talk.claims.items():
+        if a.claim_status.get(seat) in (CREDIBLE, CONFIRMED):
+            for t, r in claim.results.items():
+                roles.setdefault(t, r)  # repeating a public seer claim
+    return roles
+
+
+def _accuses(text: str, seat: int) -> bool:
+    return bool(re.search(rf"(?:vote|voting|suspect)\w*\s+(?:for\s+)?Player{seat}\b", text, re.IGNORECASE))

@@ -50,14 +50,22 @@ def fallback_action(memory: GameMemory | None, legal_actions: list) -> Any:
 # ------------------------------------------------------------------ day vote
 
 
-def choose_vote(memory: GameMemory, legal_actions: list, assessment: Assessment | None = None) -> Any:
+def choose_vote(memory: GameMemory, legal_actions: list, assessment: Assessment | None = None, said: int | None = None) -> Any:
+    """``said`` is the seat we named in today's discussion. We vote for it
+    unless hard evidence (a trusted wolf result) points elsewhere: saying one
+    thing and voting another wastes the votes our message gathered."""
     options = _by_seat(legal_actions)
     if not options:
         return legal_actions[0]  # only abstain is offered
     a = assessment or assess(memory)
     if memory.role == WOLF:
+        if said in options and said not in memory.allies:
+            return options[said]
         return options[wolf_vote_target(memory, a, list(options))]
-    return options[village_vote_target(memory, a, list(options))]
+    target = village_vote_target(memory, a, list(options))
+    if said in options and a.trusted.get(target) != WOLF and memory.known_role(target) != WOLF:
+        return options[said]
+    return options[target]
 
 
 def village_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
@@ -115,22 +123,25 @@ def seer_should_claim(memory: GameMemory, assessment: Assessment | None = None) 
 # -------------------------------------------------------------- night: wolf
 
 
-def choose_kill(memory: GameMemory, legal_actions: list, assessment: Assessment | None = None) -> Any:
+def choose_kill(memory: GameMemory, legal_actions: list, assessment: Assessment | None = None, plan: int | None = None) -> Any:
     options = _by_seat(legal_actions)
     if not options:
         return legal_actions[0]
     a = assessment or assess(memory)
-    return options[wolf_kill_target(memory, a, list(options))]
+    return options[wolf_kill_target(memory, a, list(options), plan)]
 
 
-def wolf_kill_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
+def wolf_kill_target(memory: GameMemory, a: Assessment, seats: list[int], plan: int | None = None) -> int:
+    """A claimed seer first. Otherwise agree with our allies: an ally's private
+    request, then the target we told them; a split kill goes to the lower seat,
+    not the better idea, so agreement matters more than our own ranking."""
     scores = kill_scores(memory, a, seats)
     best = max(seats, key=lambda s: (scores[s], -s))
-    claimed_seer = best in a.talk.claims and a.claim_status.get(best) in (CREDIBLE, CONTESTED)
-    if not claimed_seer:
-        # Agree with an ally's private request: a split kill goes to the lower
-        # seat, not the better idea, so agreement matters more than our ranking.
-        for request in reversed(a.talk.ally_kill_requests):
-            if request in seats:
-                return request
+    if best in a.talk.claims and a.claim_status.get(best) in (CREDIBLE, CONTESTED):
+        return best
+    for request in reversed(a.talk.ally_kill_requests):
+        if request in seats:
+            return request
+    if plan in seats:
+        return plan
     return best

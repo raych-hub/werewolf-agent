@@ -41,7 +41,7 @@ def test_public_reasoning_never_reveals_private_information():
 
 
 def test_a_crash_in_a_policy_falls_back_instead_of_raising(monkeypatch):
-    def broken(memory, legal):
+    def broken(*args, **kwargs):
         raise RuntimeError("bug")
 
     monkeypatch.setattr(policies, "choose_vote", broken)
@@ -53,7 +53,7 @@ def test_a_crash_in_a_policy_falls_back_instead_of_raising(monkeypatch):
 
 
 def test_an_illegal_policy_answer_falls_back(monkeypatch):
-    monkeypatch.setattr(policies, "choose_vote", lambda memory, legal: "not an action")
+    monkeypatch.setattr(policies, "choose_vote", lambda *a, **k: "not an action")
     agent = WerewolfAgent(log=False)
     state = make_state(WOLF_OBS, game_state=GAME_STATE, actions=VOTE_ACTIONS)
     _validate_decision(agent.choose_action(state, CTX), state.legal_actions)
@@ -74,10 +74,21 @@ def test_refuses_other_games_loudly():
         agent.choose_action(state, pokemon)
 
 
-def test_discussion_ends_the_turn_until_step_7():
+def test_discussion_returns_a_valid_decision_and_ends_after_its_budget():
     agent = WerewolfAgent(log=False)
     state = make_state(WOLF_OBS, game_state=GAME_STATE, phase="messaging")
-    assert _validate_message_decision(agent.choose_message(state, CTX)) is TERMINATE_MESSAGING
+    decisions = [_validate_message_decision(agent.choose_message(state, CTX)) for _ in range(6)]
+    assert decisions[-1] is TERMINATE_MESSAGING
+    public = [d for d in decisions if d is not TERMINATE_MESSAGING and not d.recipients]
+    assert 1 <= len(public) <= 2
+
+
+def test_a_crash_while_planning_a_message_ends_the_turn(monkeypatch):
+    monkeypatch.setattr("agent.werewolf.player.plan_message", lambda *a: 1 / 0)
+    agent = WerewolfAgent(log=False)
+    state = make_state(WOLF_OBS, game_state=GAME_STATE, phase="messaging")
+    assert agent.choose_message(state, CTX) is TERMINATE_MESSAGING
+    assert agent.errors
 
 
 def test_writes_one_log_file_per_game_and_seat(tmp_path, monkeypatch):

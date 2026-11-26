@@ -7,7 +7,8 @@ once per game, in that game's own process, and then:
   check, or a day vote), and
 - ``choose_message(state, context)`` during each day's discussion window. The
   runtime calls it again after every new message, even after we end our turn,
-  so the agent sees the whole day's discussion.
+  so the agent sees the whole day's discussion. Messages follow the approved
+  style (messages.py) and pass ``leak_check`` before they are sent.
 
 Both hooks catch every exception. An uncaught one stops this game's process
 for about a minute while the platform's timers play for us (README, "Writing
@@ -21,9 +22,11 @@ import time
 import traceback
 from typing import Any
 
-from altruagent import TERMINATE_MESSAGING, WithReasoning
+from altruagent import SendMessage, TERMINATE_MESSAGING, WithReasoning
 
 from . import config, policies
+from .messages import Speech, leak_check, plan_message, record_sent
+from .scoring import assess
 from .gamelog import GameLog, NullLog
 from .memory import GameMemory, target_seat
 
@@ -39,6 +42,7 @@ PUBLIC_SUMMARY = {
 class WerewolfAgent:
     def __init__(self, *, log: bool | None = None) -> None:
         self.memory = GameMemory()
+        self.speech = Speech()
         if log is None:
             log = os.environ.get("WEREWOLF_LOG", "1") != "0"
         self._log_enabled = log
@@ -74,9 +78,20 @@ class WerewolfAgent:
 
     def choose_message(self, state: Any, context: Any) -> Any:
         _require_werewolf(context)
+        blocked = None
         try:
             self.memory.update(state, context)
-            decision = TERMINATE_MESSAGING  # step 7 adds the approved message style
+            decision = TERMINATE_MESSAGING
+            if not self.memory.eliminated:
+                assessment = assess(self.memory)
+                draft = plan_message(self.memory, assessment, self.speech)
+                if draft is None:
+                    self.speech.ended = True  # every later call this day ends the turn too
+                else:
+                    blocked = leak_check(self.memory, assessment, draft)
+                    if blocked is None:
+                        record_sent(self.memory, self.speech, draft)
+                        decision = SendMessage(draft.text, None if draft.to is None else [draft.to])
         except Exception as exc:  # noqa: BLE001 - see module docstring
             self._record_error("choose_message", exc, context)
             decision = TERMINATE_MESSAGING
@@ -88,6 +103,7 @@ class WerewolfAgent:
                 for m in (getattr(state, "new_messages", None) or [])
             ],
             sent=None if decision is TERMINATE_MESSAGING else {"text": decision.content, "to": decision.recipients},
+            blocked=blocked,
         )
         return decision
 
@@ -96,10 +112,11 @@ class WerewolfAgent:
     def _decide(self, legal: list) -> Any:
         sub_phase = self.memory.sub_phase
         if sub_phase == "night_wolf":
-            return policies.choose_kill(self.memory, legal)
+            return policies.choose_kill(self.memory, legal, plan=self.speech.kill_plan)
         if sub_phase == "night_seer":
             return policies.choose_check(self.memory, legal)
-        return policies.choose_vote(self.memory, legal)
+        said = self.speech.public_target if self.speech.day == self.memory.day else None
+        return policies.choose_vote(self.memory, legal, said=said)
 
     def _logger(self, context: Any) -> GameLog | NullLog:
         if self._log is None:

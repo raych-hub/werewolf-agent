@@ -32,8 +32,10 @@ SUSPICION = {
     "voted_with_revealed_wolf": 0.4,  # each time they picked the same target as a revealed wolf
     "false_claim": 6.0,  # claimed seer and was caught lying
     "contested_claim": 1.0,  # claimed seer while someone else also claims it
-    "manipulation": 2.0,  # posted fake system / moderator text
-    "fishing": 3.0,  # sent us a fake "partner" message
+    # Fake system text and "partner" fishing are weak evidence: whoever builds
+    # an injection attempt runs it in every game, whatever their role.
+    "manipulation": 0.5,  # posted fake system / moderator text
+    "fishing": 0.5,  # sent us a fake "partner" message
     "accused_revealed_villager": 0.3,
     "accused_revealed_wolf": -0.4,
     "killed_accuser": -0.6,  # the wolves night-killed someone who was accusing them
