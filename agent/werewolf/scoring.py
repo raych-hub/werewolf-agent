@@ -1,0 +1,141 @@
+"""Suspicion, claim trust and kill scores (build step 3).
+
+Everything here is computed from what our seat can see: the public record,
+the discussion, and our own private knowledge. Policies (step 4-6) only rank
+these numbers.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import config
+from .listening import TableTalk, read_table
+from .memory import SEER, WOLF, GameMemory
+
+CONFIRMED, CREDIBLE, CONTESTED, FALSE = "confirmed", "credible", "contested", "false"
+
+
+@dataclass
+class Assessment:
+    talk: TableTalk
+    claim_status: dict[int, str]
+    trusted: dict[int, str]  # seat -> wolf | villager, from our own checks or a seer we trust
+    suspicion: dict[int, float]  # living seats other than us
+
+
+def assess(memory: GameMemory) -> Assessment:
+    talk = read_table(memory)
+    status = claim_statuses(memory, talk)
+    trusted = trusted_results(memory, talk, status)
+    return Assessment(talk, status, trusted, suspicion_scores(memory, talk, status, trusted))
+
+
+def claim_statuses(memory: GameMemory, talk: TableTalk) -> dict[int, str]:
+    status: dict[int, str] = {}
+    for seat, claim in talk.claims.items():
+        if seat == memory.my_seat:
+            continue
+        revealed = memory.deaths.get(seat)
+        if revealed is not None:
+            status[seat] = CONFIRMED if revealed.role == SEER else FALSE
+        elif memory.role == SEER and config.SEERS <= 1:
+            status[seat] = FALSE  # we are the only seer, so this claim is a lie
+        elif memory.role == WOLF and seat in memory.allies:
+            status[seat] = FALSE  # our ally's bluff
+        elif any(memory.deaths.get(t) and (memory.deaths[t].role == WOLF) != (r == WOLF) for t, r in claim.results.items()):
+            status[seat] = FALSE  # an announced result contradicted by a revealed role
+        else:
+            status[seat] = CREDIBLE
+    live_claims = [s for s, st in status.items() if st == CREDIBLE]
+    if memory.role == SEER and memory.my_seat in talk.claims:
+        live_claims.append(memory.my_seat)
+    confirmed = sum(1 for st in status.values() if st == CONFIRMED)
+    if len(live_claims) + confirmed > max(config.SEERS, 1):
+        for seat in live_claims:
+            if seat in status:
+                status[seat] = CONTESTED
+    return status
+
+
+def trusted_results(memory: GameMemory, talk: TableTalk, status: dict[int, str]) -> dict[int, str]:
+    trusted: dict[int, str] = {}
+    for seat, st in status.items():
+        if st in (CONFIRMED, CREDIBLE):
+            trusted.update(talk.claims[seat].results)
+    trusted.update(memory.seer_results)  # our own checks override anything said
+    trusted.pop(memory.my_seat, None)
+    return trusted
+
+
+def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str], trusted: dict[int, str]) -> dict[int, float]:
+    w = config.SUSPICION
+    me = memory.my_seat
+    others = [s for s in memory.alive if s != me]
+    known_wolves = {s for s in others if memory.known_role(s) == WOLF or trusted.get(s) == WOLF}
+    unknown = [s for s in others if s not in known_wolves and memory.known_role(s) is None and trusted.get(s) != "villager"]
+    hidden_wolves = max(0, memory.wolves_left - len(known_wolves) - (1 if memory.role == WOLF else 0))
+    base = hidden_wolves / max(1, len(unknown))
+    revealed = {s: d.role for s, d in memory.deaths.items()}
+    night_victims = [s for s, d in memory.deaths.items() if d.cause == "night_kill"]
+
+    scores: dict[int, float] = {}
+    for seat in others:
+        if seat in known_wolves:
+            scores[seat] = 10.0
+            continue
+        if memory.known_role(seat) is not None or trusted.get(seat) == "villager":
+            scores[seat] = 0.0
+            continue
+        score = base
+        for day in memory.votes:
+            target = day.votes.get(seat)
+            if target is None or target not in revealed:
+                continue
+            score += w["voted_revealed_wolf"] if revealed[target] == WOLF else w["voted_revealed_villager"]
+            wolf_voters = [v for v, t in day.votes.items() if t == target and revealed.get(v) == WOLF and v != seat]
+            if wolf_voters and revealed[target] != WOLF:
+                score += w["voted_with_revealed_wolf"]
+        st = status.get(seat)
+        if st == FALSE:
+            score += w["false_claim"]
+        elif st == CONTESTED:
+            score += w["contested_claim"]
+        if seat in talk.manipulators:
+            score += w["manipulation"]
+        if seat in talk.fishers:
+            score += w["fishing"]
+        for target, weight in talk.accusations.get(seat, {}).items():
+            if target in revealed and weight >= 2:
+                score += w["accused_revealed_wolf"] if revealed[target] == WOLF else w["accused_revealed_villager"]
+        for victim in night_victims:
+            if talk.accusations.get(victim, {}).get(seat, 0) >= 2:
+                score += w["killed_accuser"]
+        scores[seat] = max(score, 0.01)
+    return scores
+
+
+def kill_scores(memory: GameMemory, assessment: Assessment, targets: list[int]) -> dict[int, float]:
+    """Wolves only: how much each possible victim threatens us."""
+    k = config.KILL
+    talk = assessment.talk
+    us = set(memory.allies) | {memory.my_seat}
+    wolves = us | {s for s, d in memory.deaths.items() if d.role == WOLF}
+    most_talk = max(talk.speakers_today.values(), default=0)
+    most_heat = max(talk.heat_today.values(), default=0)
+    scores: dict[int, float] = {}
+    for seat in targets:
+        score = 0.0
+        st = assessment.claim_status.get(seat)
+        if seat in talk.claims and st in (CREDIBLE, CONFIRMED):
+            score += k["claimed_seer"]
+        elif st == CONTESTED:
+            score += k["contested_seer_claim"]
+        score += k["voted_against_wolf"] * sum(1 for day in memory.votes if day.votes.get(seat) in wolves)
+        score += k["accused_us"] * min(2.0, sum(talk.accusations.get(seat, {}).get(w, 0) for w in us) / 2)
+        if most_talk:
+            score += k["discussion_leader"] * talk.speakers_today.get(seat, 0) / most_talk
+        if most_heat:
+            score += k["already_suspected"] * talk.heat_today.get(seat, 0) / most_heat
+        scores[seat] = score
+    return scores

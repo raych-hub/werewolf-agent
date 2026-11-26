@@ -19,6 +19,40 @@ PLATFORM_MAX_WORDS = 50
 OUR_MAX_MESSAGES_PER_DAY = 2
 OUR_MAX_WORDS = 40
 
+# Seers at the table. The platform default is 1; tournaments may set 0 or 2.
+SEERS = int(os.environ.get("WEREWOLF_SEERS", "1"))
+
+# Suspicion weights (strategy guide, section 3). Starting guesses, tuned with
+# the simulator. A seat's score starts at the chance a random unknown seat is
+# a wolf and these are added to it.
+SUSPICION = {
+    "trusted_wolf_result": 5.0,  # a seer we trust named them a wolf
+    "voted_revealed_villager": 0.8,  # each vote for a player later shown to be a non-wolf
+    "voted_revealed_wolf": -0.8,  # each vote for a player later shown to be a wolf
+    "voted_with_revealed_wolf": 0.4,  # each time they picked the same target as a revealed wolf
+    "false_claim": 6.0,  # claimed seer and was caught lying
+    "contested_claim": 1.0,  # claimed seer while someone else also claims it
+    "manipulation": 2.0,  # posted fake system / moderator text
+    "fishing": 3.0,  # sent us a fake "partner" message
+    "accused_revealed_villager": 0.3,
+    "accused_revealed_wolf": -0.4,
+    "killed_accuser": -0.6,  # the wolves night-killed someone who was accusing them
+    "quiet": 0.0,  # official strategy: don't suspect someone only for being quiet
+}
+# When suspicion is this close to the top score, prefer the seat the table is
+# already naming, so the village's votes don't split (guide section 4).
+CLOSE_CALL = 0.15
+
+# Wolf night-kill weights (strategy guide, section 6).
+KILL = {
+    "claimed_seer": 10.0,
+    "contested_seer_claim": 4.0,
+    "voted_against_wolf": 2.0,  # each vote for one of us or a revealed wolf
+    "accused_us": 1.5,
+    "discussion_leader": 1.0,
+    "already_suspected": -1.5,  # the village may vote them out for us
+}
+
 # Where per-game decision logs go (one JSON-lines file per game and seat).
 LOG_DIR = os.environ.get("WEREWOLF_LOG_DIR", "logs")
 
