@@ -65,10 +65,50 @@ class Report:
                 }
         return table
 
+    def decision_quality(self) -> dict[str, str]:
+        """Per-decision scores, which move long before win rates do:
+        how often our village votes hit a wolf (vs the share of wolves among
+        the seats we could vote for), and how often our wolves' night kills
+        removed the seer."""
+        hit = total = base_num = base_den = 0
+        for rec in self.ours:
+            if rec.role == WOLF:
+                continue
+            game = self.results[rec.game]
+            names = {n: i for i, n in enumerate(game.names)}
+            dead_before: set[int] = set()
+            deaths = sorted(game.deaths, key=lambda d: (d["day"], d["cause"] != "night_kill"))
+            for vote in game.vote_history:
+                dead_before |= {names[d["player"]] for d in deaths if d["day"] < vote["day"] or (d["day"] == vote["day"] and d["cause"] == "night_kill")}
+                target = vote["votes"].get(game.names[rec.seat])
+                if target is None or target == "abstain":
+                    continue
+                total += 1
+                hit += game.roles[names[target]] == WOLF
+                options = [i for i in range(len(game.roles)) if i != rec.seat and i not in dead_before]
+                base_num += sum(game.roles[i] == WOLF for i in options)
+                base_den += len(options)
+        out = {}
+        if total:
+            out["village votes on a wolf"] = f"{hit / total:.0%} (random {base_num / max(base_den, 1):.0%})"
+        kills = seer_kills = 0
+        for game_idx in {r.game for r in self.ours if r.role == WOLF}:
+            game = self.results[game_idx]
+            for d in game.deaths:
+                if d["cause"] == "night_kill":
+                    kills += 1
+                    seer_kills += d["role"] == SEER
+        if kills:
+            out["| night kills on the seer (games we were a wolf)"] = f"{seer_kills / kills:.0%}"
+        return out
+
     def summary_lines(self, label: str = "") -> list[str]:
         lines = [f"{label}{self.games} games, village won {self.village_wins / max(self.games, 1):.0%} (all seats)"]
         for role, row in self.by_role().items():
             lines.append(f"  as {role:<8} {int(row['seats']):>4} seats  win {row['win_rate']:.0%}  avg points {row['avg_points']:+.2f}")
+        decisions = self.decision_quality()
+        if decisions:
+            lines.append("  decisions: " + "  ".join(f"{k} {v}" for k, v in decisions.items()))
         if self.ours:
             avg = sum(r.points for r in self.ours) / len(self.ours)
             seconds = sorted(s for r in self.ours for s in r.seconds) or [0.0]
