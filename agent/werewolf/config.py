@@ -38,12 +38,47 @@ SUSPICION = {
     "fishing": 0.5,  # sent us a fake "partner" message
     "accused_revealed_villager": 0.3,
     "accused_revealed_wolf": -0.4,
-    "killed_accuser": -0.6,  # the wolves night-killed someone who was accusing them
+    # A night-kill victim had accused this seat: wolves silence the people who accuse them, so the
+    # accused seat is more suspicious (this was -0.6, which pointed the wrong way).
+    "killed_accuser": 1.0,
     "quiet": 0.0,  # official strategy: don't suspect someone only for being quiet
 }
 # When suspicion is this close to the top score, prefer the seat the table is
 # already naming, so the village's votes don't split (guide section 4).
 CLOSE_CALL = 0.15
+
+# Bandwagon discount. When more than BANDWAGON_SHARE of the day's voters picked the same target, voting
+# for that target says little about a voter (most of the table did, usually villagers who were misled), so
+# the "voted for a revealed villager" weight (and, if BANDWAGON_ALSO_WOLF_VOTES, the exonerating "voted
+# for a revealed wolf" weight) is multiplied by BANDWAGON_DISCOUNT. 1.0 switches the discount off.
+BANDWAGON_SHARE = 0.65
+BANDWAGON_DISCOUNT = 0.25
+BANDWAGON_ALSO_WOLF_VOTES = True
+
+# Seer claim timing. A seer who only has results on dead seats, or who cleared nobody under attack, gains
+# nothing by claiming and is usually killed the next night. Besides the emergency triggers (found a wolf,
+# a rival claim, a tight margin, about to be voted out), the seer claims early only when someone accuses a
+# living seat she has cleared; otherwise she waits until SEER_DEFAULT_CLAIM_DAY.
+SEER_WAIT_UNTIL_DAY3 = True
+SEER_DEFAULT_CLAIM_DAY = 3
+SEER_CLEARED_ACCUSED_HEAT = 1.0  # today's heat on a cleared seat that counts as "being accused"
+
+# Abstaining. A non-wolf with no real evidence abstains instead of voting for whoever sorts first, as long
+# as the village can afford it: margin (living villagers - living wolves) at least ABSTAIN_MIN_MARGIN and at
+# most ABSTAIN_MAX_STREAK no-elimination days just before (three in a row lose).
+ABSTAIN_NO_EVIDENCE = True
+ABSTAIN_MIN_MARGIN = 3
+ABSTAIN_MAX_STREAK = 1
+NO_EVIDENCE_SPREAD = 0.05  # candidates whose suspicion differs by less than this are "equally suspect"
+NO_EVIDENCE_HEAT = 1.0  # a seat with at least this much accusation today counts as evidence
+
+# Never vote for a lone seer claimant nobody contradicts (the probable seer) while other seats remain.
+PROTECT_LONE_SEER_CLAIMANT = True
+
+# Tie-breaks. Equal scores used to go to the lowest seat (everyone piled onto Player0 on day 1, and wolves
+# named Player0 as the first kill). With RANDOM_TIEBREAKS the winner is a stable pseudo-random seat instead:
+# per agent for votes and checks, and the same for every wolf at the table for kills, so wolves still agree.
+RANDOM_TIEBREAKS = True
 
 # Wolf vote-split (guide section 6: "don't vote with your ally every time").
 # When the table clearly agrees (top suspect's heat >= WOLF_CROWD_RATIO x the

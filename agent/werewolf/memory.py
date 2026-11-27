@@ -16,6 +16,7 @@ Nothing in this module makes decisions; policies read it.
 
 from __future__ import annotations
 
+import random
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -80,12 +81,16 @@ class GameMemory:
     eliminated: bool = False
     winner: str | None = None
     parse_problems: set[str] = field(default_factory=set)
+    salt: str = ""  # the game's session id: seeds the tie-breaks
     _seen_seqs: set[int] = field(default_factory=set)
 
     # ------------------------------------------------------------------ update
 
     def update(self, state: Any, context: Any = None) -> None:
         raw = getattr(state, "raw", None) or {}
+        session = getattr(context, "session_id", None)
+        if session and not self.salt:
+            self.salt = str(session)
         self.phase = getattr(state, "phase", None)
         self.eliminated = bool(raw.get("eliminated", False))
         self._read_players(raw, context)
@@ -233,6 +238,15 @@ class GameMemory:
         if self.role == WOLF and seat in self.allies:
             return WOLF
         return self.seer_results.get(seat)
+
+    def tiebreak(self, seat: int, shared: bool = False) -> float:
+        """Sort key (higher wins) that settles ties between equal scores. A stable pseudo-random number
+        for each seat, so the same game always breaks the same tie the same way. ``shared=True`` gives
+        every wolf at the table the same numbers (used for kills, so wolves agree without talking)."""
+        if not config.RANDOM_TIEBREAKS:
+            return -float(seat)
+        who = "wolves" if shared else f"seat{self.my_seat}"
+        return random.Random(f"{self.salt}|{who}|{seat}").random()
 
     def messages_today(self) -> list[ChatRecord]:
         return [m for m in self.messages if m.day == self.day]

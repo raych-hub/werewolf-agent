@@ -92,7 +92,11 @@ def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str]
             target = day.votes.get(seat)
             if target is None or target not in revealed:
                 continue
-            score += w["voted_revealed_wolf"] if revealed[target] == WOLF else w["voted_revealed_villager"]
+            weight = w["voted_revealed_wolf"] if revealed[target] == WOLF else w["voted_revealed_villager"]
+            share = sum(1 for t in day.votes.values() if t == target) / max(1, len(day.votes))
+            if share > config.BANDWAGON_SHARE and (revealed[target] != WOLF or config.BANDWAGON_ALSO_WOLF_VOTES):
+                weight *= config.BANDWAGON_DISCOUNT  # most of the table voted this way: weak evidence
+            score += weight
             wolf_voters = [v for v, t in day.votes.items() if t == target and revealed.get(v) == WOLF and v != seat]
             if wolf_voters and revealed[target] != WOLF:
                 score += w["voted_with_revealed_wolf"]

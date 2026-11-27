@@ -110,11 +110,12 @@ def test_manipulators_and_fishers_are_suspected():
 
 # --------------------------------------------------------------- villager vote
 
-def test_villager_votes_a_trusted_wolf_and_never_abstains():
+def test_villager_votes_a_trusted_wolf_and_abstains_only_with_no_evidence():
     m = memory(messages=[say(3, "I am the seer. Player9 is a wolf. Vote Player9.")])
     assert seat_of(policies.choose_vote(m, votes_for([1, 3, 5, 9]))) == 9
-    plain = memory()
-    assert policies.choose_vote(plain, votes_for([1, 3, 5])).label != "Abstain"
+    assert policies.choose_vote(memory(), votes_for([1, 3, 5])).label == "Abstain"  # nothing to go on, margin 6
+    named = memory(messages=[say(4, "Player3 is suspicious, vote Player3.")])
+    assert seat_of(policies.choose_vote(named, votes_for([1, 3, 5]))) == 3  # the table names someone: follow it
 
 
 def test_close_call_backs_the_seat_the_table_names():
@@ -141,7 +142,9 @@ def test_seer_claim_rule():
     quiet_day_one = memory(role="seer", day=1, seer={4: "villager"})
     assert not policies.seer_should_claim(quiet_day_one)
     day_two = memory(role="seer", day=2, seer={4: "villager"})
-    assert policies.seer_should_claim(day_two)
+    assert not policies.seer_should_claim(day_two)  # only villagers found, nobody under attack: stay hidden
+    day_three = memory(role="seer", day=3, seer={4: "villager"})
+    assert policies.seer_should_claim(day_three)
     counter = memory(role="seer", day=1, seer={4: "villager"}, messages=[say(6, "I am the seer.", day=1)])
     assert policies.seer_should_claim(counter)
     assert not policies.seer_should_claim(memory(role="villager"))

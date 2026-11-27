@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from . import config
 from .memory import SEER, WOLF, GameMemory
-from .policies import seer_should_claim, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
+from .policies import seer_should_claim, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment
 
 
@@ -46,6 +46,7 @@ class Speech:
     replied: bool = False
     public_target: int | None = None  # who we told the table we are voting for
     ended: bool = False  # we ended our turn; a chat after that is refused
+    claimed: bool = False  # our seer claim has gone out today
 
     def new_day(self, day: int | None) -> None:
         if day != self.day:
@@ -62,6 +63,8 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         private = _ally_message(memory, a, speech)
         if private is not None:
             return private
+    if memory.role == SEER and speech.public_sent == 1 and not speech.claimed and seer_should_claim(memory, a):
+        return _claim_draft(memory)  # something changed since our first message (an accusation, a rival claim)
     if speech.public_sent == 1 and not speech.replied and _accused_since(memory, a, speech):
         speech.replied = True
         return _defense(memory)
@@ -73,6 +76,8 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
         speech.public_sent += 1
         if draft.target is not None:
             speech.public_target = draft.target
+        if draft.claim:
+            speech.claimed = True
         if speech.first_seq is None:
             speech.first_seq = len(memory.messages)
     else:
@@ -84,14 +89,15 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
 
 def _first_message(memory: GameMemory, a: Assessment) -> Draft:
     if memory.role == SEER and seer_should_claim(memory, a):
-        wolves = [s for s, r in memory.seer_results.items() if r == WOLF and s in memory.alive]
-        return Draft(_claim_text(memory), claim=True, target=wolves[0] if wolves else None)
+        return _claim_draft(memory)
     others_claimed = any(seat != memory.my_seat for seat in a.talk.claims)
     if not memory.votes and not memory.deaths and not others_claimed:
         return Draft(
             "No votes or deaths to go on yet. Seer, if you found a wolf, name it now. "
             "Otherwise I'll back the first suspect someone gives a real reason for."
         )
+    if should_abstain(memory, a):
+        return Draft("I have no real evidence on anyone yet, so I won't guess. Give me a vote or a death to go on, or I'll abstain.")
     target = _public_target(memory, a)
     if target is None:
         return Draft("No clear read yet. I will vote for whoever the facts point to; give me a vote or a death, not a feeling.")
@@ -106,6 +112,11 @@ def _first_message(memory: GameMemory, a: Assessment) -> Draft:
     if reason:
         return Draft(f"I'm voting {p(target)}. {reason} Who backs this?", target=target)
     return Draft(f"Few facts so far. I lean {p(target)}; tell me why not.", target=target)
+
+
+def _claim_draft(memory: GameMemory) -> Draft:
+    wolves = [s for s, r in memory.seer_results.items() if r == WOLF and s in memory.alive]
+    return Draft(_claim_text(memory), claim=True, target=wolves[0] if wolves else None)
 
 
 def _claim_text(memory: GameMemory) -> str:

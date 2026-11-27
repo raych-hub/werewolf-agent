@@ -20,8 +20,8 @@ from __future__ import annotations
 from typing import Any
 
 from . import config
-from .memory import SEER, WOLF, GameMemory, target_seat
-from .scoring import CONTESTED, CREDIBLE, Assessment, assess, kill_scores
+from .memory import SEER, WOLF, GameMemory, abstain_action, target_seat
+from .scoring import CONFIRMED, CONTESTED, CREDIBLE, Assessment, assess, kill_scores
 
 
 def _targets(legal_actions: list) -> list:
@@ -58,6 +58,10 @@ def choose_vote(memory: GameMemory, legal_actions: list, assessment: Assessment 
     if not options:
         return legal_actions[0]  # only abstain is offered
     a = assessment or assess(memory)
+    if memory.role != WOLF and said is None and should_abstain(memory, a):
+        abstain = abstain_action(legal_actions)
+        if abstain is not None:
+            return abstain
     if memory.role == WOLF:
         if said in options and said not in memory.allies:
             return options[said]
@@ -68,15 +72,53 @@ def choose_vote(memory: GameMemory, legal_actions: list, assessment: Assessment 
     return options[target]
 
 
+def _vote_candidates(a: Assessment, seats: list[int]) -> list[int]:
+    """Seats a villager may vote for on suspicion alone. Seats we trust as villagers are out, and so is a
+    lone seer claimant nobody contradicts: voting out the probable seer is the costliest mistake there is.
+    (Two competing claimants stay eligible, since one of them is lying.)"""
+    allowed = [s for s in seats if a.trusted.get(s) != "villager"]
+    if not config.PROTECT_LONE_SEER_CLAIMANT:
+        return allowed or seats
+    unprotected = [s for s in allowed if a.claim_status.get(s) not in (CREDIBLE, CONFIRMED)]
+    return unprotected or allowed or seats
+
+
+def no_evidence(memory: GameMemory, a: Assessment) -> bool:
+    """True when nothing separates the living seats: no known or trusted wolf, every candidate about
+    equally suspect, and nobody being accused at the table today."""
+    seats = [s for s in memory.alive if s != memory.my_seat]
+    if any(a.trusted.get(s) == WOLF or memory.known_role(s) == WOLF for s in seats):
+        return False
+    candidates = [s for s in _vote_candidates(a, seats) if memory.known_role(s) is None and a.trusted.get(s) != "villager"]
+    if not candidates:
+        return False
+    scores = [a.suspicion.get(s, 0) for s in candidates]
+    if max(scores) - min(scores) > config.NO_EVIDENCE_SPREAD:
+        return False
+    return not any(a.talk.heat_today.get(s, 0) >= config.NO_EVIDENCE_HEAT for s in seats)
+
+
+def should_abstain(memory: GameMemory, a: Assessment) -> bool:
+    """A non-wolf with no evidence abstains rather than add a vote to a likely villager, while the village
+    can afford a day without an elimination."""
+    return (
+        config.ABSTAIN_NO_EVIDENCE
+        and memory.role != WOLF
+        and memory.margin >= config.ABSTAIN_MIN_MARGIN
+        and memory.no_elimination_streak <= config.ABSTAIN_MAX_STREAK
+        and no_evidence(memory, a)
+    )
+
+
 def village_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
     known_wolves = [s for s in seats if a.trusted.get(s) == WOLF or memory.known_role(s) == WOLF]
     if known_wolves:
-        return max(known_wolves, key=lambda s: (a.talk.heat_today.get(s, 0), -s))
-    candidates = [s for s in seats if a.trusted.get(s) != "villager"] or seats
+        return max(known_wolves, key=lambda s: (a.talk.heat_today.get(s, 0), memory.tiebreak(s)))
+    candidates = _vote_candidates(a, seats)
     top = max(a.suspicion.get(s, 0) for s in candidates)
     close = [s for s in candidates if a.suspicion.get(s, 0) >= top * (1 - config.CLOSE_CALL)]
     # Among close calls, back the seat the table already names; then the lower seat.
-    return max(close, key=lambda s: (a.talk.heat_today.get(s, 0), a.suspicion.get(s, 0), -s))
+    return max(close, key=lambda s: (a.talk.heat_today.get(s, 0), a.suspicion.get(s, 0), memory.tiebreak(s)))
 
 
 def wolf_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
@@ -90,9 +132,9 @@ def wolf_ranked_targets(memory: GameMemory, a: Assessment, seats: list[int]) -> 
     candidates = [s for s in seats if s not in memory.allies] or seats
     heat = a.talk.heat_today
     if any(heat.get(s, 0) > 0 for s in candidates):
-        return sorted(candidates, key=lambda s: (heat.get(s, 0), a.suspicion.get(s, 0), -s), reverse=True)
+        return sorted(candidates, key=lambda s: (heat.get(s, 0), a.suspicion.get(s, 0), memory.tiebreak(s, shared=True)), reverse=True)
     threats = kill_scores(memory, a, candidates)
-    return sorted(candidates, key=lambda s: (threats[s], -s), reverse=True)
+    return sorted(candidates, key=lambda s: (threats[s], memory.tiebreak(s, shared=True)), reverse=True)
 
 
 def wolf_pick(memory: GameMemory, a: Assessment, ranked: list[int]) -> int:
@@ -117,12 +159,13 @@ def choose_check(memory: GameMemory, legal_actions: list, assessment: Assessment
         return legal_actions[0]
     a = assessment or assess(memory)
     unchecked = [s for s in options if s not in memory.seer_results and memory.known_role(s) is None] or list(options)
-    best = max(unchecked, key=lambda s: (a.suspicion.get(s, 0), a.talk.heat_today.get(s, 0), -s))
+    best = max(unchecked, key=lambda s: (a.suspicion.get(s, 0), a.talk.heat_today.get(s, 0), memory.tiebreak(s)))
     return options[best]
 
 
 def seer_should_claim(memory: GameMemory, assessment: Assessment | None = None) -> bool:
-    """Guide section 5, "When to claim"."""
+    """Guide section 5, "When to claim", with the later default: a seer with nothing to act on stays hidden
+    (a claim without a wolf only gets her killed), unless one of these applies."""
     if memory.role != SEER or not memory.seer_results:
         return False
     a = assessment or assess(memory)
@@ -135,7 +178,12 @@ def seer_should_claim(memory: GameMemory, assessment: Assessment | None = None) 
     heat = a.talk.heat_today
     if heat and memory.my_seat in heat and heat[memory.my_seat] >= max(heat.values()):
         return True  # we are about to be voted out
-    return (memory.day or 1) >= 2  # only villagers found: wait one day, then share
+    if not config.SEER_WAIT_UNTIL_DAY3:
+        return (memory.day or 1) >= 2  # the earlier rule: only villagers found, wait one day, then share
+    cleared = [s for s, r in memory.seer_results.items() if r == "villager" and s in memory.alive]
+    if any(heat.get(s, 0) >= config.SEER_CLEARED_ACCUSED_HEAT for s in cleared):
+        return True  # someone is accusing a seat we know is a villager: speak up for them
+    return (memory.day or 1) >= config.SEER_DEFAULT_CLAIM_DAY
 
 
 # -------------------------------------------------------------- night: wolf
@@ -154,7 +202,7 @@ def wolf_kill_target(memory: GameMemory, a: Assessment, seats: list[int], plan: 
     request, then the target we told them; a split kill goes to the lower seat,
     not the better idea, so agreement matters more than our own ranking."""
     scores = kill_scores(memory, a, seats)
-    best = max(seats, key=lambda s: (scores[s], -s))
+    best = max(seats, key=lambda s: (scores[s], memory.tiebreak(s, shared=True)))
     if best in a.talk.claims and a.claim_status.get(best) in (CREDIBLE, CONTESTED):
         return best
     for request in reversed(a.talk.ally_kill_requests):
