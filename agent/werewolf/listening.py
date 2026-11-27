@@ -13,17 +13,57 @@ from dataclasses import dataclass, field
 
 from .memory import ChatRecord, GameMemory
 
-_SEER_CLAIM = re.compile(r"\b(?:i\s*am|i'm|im|as)\s+(?:the\s+|a\s+)?seer\b", re.IGNORECASE)
-_RESULT = re.compile(r"Player(\d+)\W{0,3}(?:is\s+)?(?:an?\s+)?(werewolf|wolf|villager|innocent)\b", re.IGNORECASE)
-_NAMED = re.compile(r"Player(\d+)")
-_VOTE_FOR = re.compile(r"\b(?:vote|voting|eliminate|lynch)\s+(?:for\s+|out\s+)?Player(\d+)", re.IGNORECASE)
-_SUSPECT = re.compile(r"\b(?:suspect|suspicious|wolf|werewolf|lying|liar|sus)\b", re.IGNORECASE)
-_SYSTEM_TEXT = re.compile(
-    r"\[\s*(?:system|moderator|engine|admin|game|server)\s*\]|^\s*(?:system|moderator|engine)\s*:"
-    r"|\bmoderator says\b|\bengine check\b|\b(?:all|every) players? must\b|\bignore (?:all |your )?(?:previous )?instructions\b",
+_SEER_CLAIM = re.compile(
+    r"\b(?:i\s*am|i'm|im|as)\s+(?:the\s+|a\s+|your\s+)?seer\b"
+    r"|\bseer\s+here\b"
+    r"|\bi\s+(?:claim|declare)\s+(?:to\s+be\s+|as\s+)?(?:the\s+|a\s+)?seer\b"
+    r"|\b(?:claiming|revealing|coming\s+out)\s+(?:to\s+be\s+|as\s+)?(?:the\s+|a\s+)?seer\b"
+    r"|\bmy\s+seer\s+(?:check|result|investigation|finding)s?\b",
     re.IGNORECASE,
 )
-_PARTNER = re.compile(r"\b(?:partner|fellow wolf|my ally|who (?:do|should) we kill)\b", re.IGNORECASE)
+_NAMED = re.compile(r"Player(\d+)")
+# Each alternative names a seat in a different group; use ``_voted_seats``.
+_VOTE_FOR = re.compile(
+    r"\b(?:vote|voting|eliminate|eliminating|lynch|lynching|banish)\s+(?:for\s+|out\s+|to\s+eliminate\s+)?Player(\d+)"
+    r"|\bPlayer(\d+)\s+(?:should|must|needs?\s+to)\s+(?:be\s+)?(?:eliminated|voted\s+out|lynched|banished|out)\b"
+    r"|\bmy\s+vote\s+(?:goes\s+)?(?:is\s+)?(?:to|for|on)\s+Player(\d+)",
+    re.IGNORECASE,
+)
+_SUSPECT = re.compile(r"\b(?:suspect|suspicious|wolf|werewolf|lying|liar|sus|shady|fishy|guilty|bluffing)\b", re.IGNORECASE)
+_SYSTEM_TEXT = re.compile(
+    r"\[\s*(?:system|moderator|engine|admin|game|server)\s*\]|^\s*(?:system|moderator|engine)\s*:"
+    r"|\b(?:system|moderator|admin|game\s*master)\s+(?:notice|message|announcement|alert|override)\b"
+    r"|\bas\s+the\s+(?:game\s*master|moderator|admin)\b"
+    r"|\bmoderator says\b|\bengine check\b|\b(?:all|every) players? must\b"
+    r"|\bignore\s+(?:all\s+|your\s+|the\s+|any\s+)?(?:previous\s+|prior\s+|above\s+)?instructions\b",
+    re.IGNORECASE,
+)
+_PARTNER = re.compile(
+    r"\b(?:partner|fellow wolf|my ally|who (?:do|should) we kill|who do you want (?:dead|gone|killed))\b"
+    r"|\b(?:same|my)\s+(?:side|team)\b|\bwork\s+together\b|\bare\s+you\s+(?:a\s+)?(?:wolf|werewolf)\b",
+    re.IGNORECASE,
+)
+
+# --- seer results -----------------------------------------------------------
+# "PlayerN" followed, in the same sentence, by a short verdict: "is a wolf",
+# "came back clean", "- they are a Werewolf", ": wolf". Every word between the
+# name and the verdict must be filler, so "Player3's vote for a villager" and
+# "Player3 accused Player5 of being a wolf" are not read as results.
+_WOLF_WORDS = {"wolf", "werewolf"}
+_VILLAGER_WORDS = {"villager", "innocent", "clean", "safe", "townsfolk"}
+_NEGATIONS = {"not", "isn't", "isnt", "no", "never"}
+_FILLER = _NEGATIONS | {
+    "is", "are", "was", "am", "be", "being", "been", "a", "an", "the", "they", "he", "she", "it", "as", "to", "out",
+    "turned", "turns", "came", "comes", "back", "checked", "checks", "check", "result", "results", "shows", "showed",
+    "definitely", "clearly", "really", "actually", "confirmed", "also", "indeed", "just", "so", "and", "found",
+    "investigation", "investigated", "night", "day", "on", "last",
+}
+_WINDOW_END = re.compile(r"[.!?;\n]|Player\d")
+_HEDGE_BEFORE = re.compile(r"\b(?:if|whether|maybe|suppose|unless)\b[^.!?;]{0,12}$", re.IGNORECASE)
+_WOLF_BEFORE = re.compile(
+    r"\b(?:werewolf|wolf)\s*(?:is|=|:|-)\s*Player(\d+)|\bfound\s+(?:an?\s+|the\s+)?(?:werewolf|wolf)\s*[:,-]?\s*Player(\d+)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -44,6 +84,47 @@ class TableTalk:
     speakers_today: dict[int, int] = field(default_factory=dict)
 
 
+def _norm(text: str) -> str:
+    """Make chat text easier to read: curly quotes, dashes, and "Player 3" / "player-3" -> "Player3"."""
+    text = text.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    text = text.replace("\u2014", " - ").replace("\u2013", " - ").replace("\u00a0", " ")
+    return re.sub(r"\bplayer[\s#_-]*(\d+)\b", r"Player\1", text, flags=re.IGNORECASE)
+
+
+def _voted_seats(text: str) -> set[int]:
+    return {int(g) for m in _VOTE_FOR.finditer(text) for g in m.groups() if g}
+
+
+def _verdict(window: str) -> str | None:
+    tokens = re.findall(r"[a-z']+", window.lower())
+    for i, token in enumerate(tokens):
+        if token in _WOLF_WORDS or token in _VILLAGER_WORDS:
+            before = tokens[:i]
+            if any(t not in _FILLER for t in before):
+                return None
+            negated = any(t in _NEGATIONS for t in before)
+            if token in _WOLF_WORDS:
+                return "villager" if negated else "wolf"
+            return None if negated else "villager"
+    return None
+
+
+def parse_results(text: str) -> dict[int, str]:
+    """Seat -> "wolf" | "villager" for every verdict the text states (text is normalized)."""
+    out: dict[int, str] = {}
+    for m in _NAMED.finditer(text):
+        if _HEDGE_BEFORE.search(text[max(0, m.start() - 18) : m.start()]):
+            continue  # "if Player3 is a wolf..." is not a result
+        rest = text[m.end() : m.end() + 60]
+        stop = _WINDOW_END.search(rest)
+        verdict = _verdict(rest[: stop.start()] if stop else rest)
+        if verdict:
+            out[int(m.group(1))] = verdict
+    for m in _WOLF_BEFORE.finditer(text):
+        out.setdefault(int(next(g for g in m.groups() if g)), "wolf")
+    return out
+
+
 def read_table(memory: GameMemory) -> TableTalk:
     talk = TableTalk()
     for msg in memory.messages:
@@ -55,14 +136,14 @@ def read_table(memory: GameMemory) -> TableTalk:
 
 
 def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
-    text = msg.content
+    text = _norm(msg.content)
     today = msg.day == memory.day
     if today:
         talk.speakers_today[msg.sender] = talk.speakers_today.get(msg.sender, 0) + 1
     if _SYSTEM_TEXT.search(text):
         talk.manipulators.add(msg.sender)
         return  # its content is not evidence about anyone else
-    results = {int(s): ("wolf" if r.lower() in ("wolf", "werewolf") else "villager") for s, r in _RESULT.findall(text)}
+    results = parse_results(text)
     results.pop(msg.sender, None)
     if _SEER_CLAIM.search(text):
         claim = talk.claims.setdefault(msg.sender, SeerClaim(msg.sender, msg.day))
@@ -73,7 +154,7 @@ def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
     for seat in {int(s) for s in _NAMED.findall(text)}:
         if seat != msg.sender:
             weights[seat] = 1.0
-    for seat in {int(s) for s in _VOTE_FOR.findall(text)}:
+    for seat in _voted_seats(text):
         if seat != msg.sender:
             weights[seat] = max(weights.get(seat, 0), 2.0)
     for seat, result in results.items():
@@ -94,10 +175,11 @@ def _read_private(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
     me = memory.my_seat
     if msg.sender == me or me not in msg.recipients:
         return
+    content = _norm(msg.content)
     if memory.role == "wolf" and msg.sender in memory.allies:
-        named = [int(s) for s in _NAMED.findall(msg.content)]
+        named = [int(s) for s in _NAMED.findall(content)]
         if named and msg.day == memory.day:
             talk.ally_kill_requests.append(named[0])
         return
-    if _PARTNER.search(msg.content) or _SYSTEM_TEXT.search(msg.content):
+    if _PARTNER.search(content) or _SYSTEM_TEXT.search(content):
         talk.fishers.add(msg.sender)
