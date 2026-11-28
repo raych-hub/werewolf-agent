@@ -21,6 +21,13 @@ _SEER_CLAIM = re.compile(
     r"|\bmy\s+seer\s+(?:check|result|investigation|finding)s?\b",
     re.IGNORECASE,
 )
+# "I investigated Player4 and they are a villager": a seer reporting a check without saying "seer". Counts as a
+# claim only together with a parsed verdict, so "I saw Player3 vote for a villager" does not.
+_INVESTIGATED = re.compile(
+    r"\bi\s+(?:have\s+|had\s+|just\s+|already\s+|also\s+)*"
+    r"(?:investigated|checked|inspected|examined|scanned|verified|saw|learned|found\s+out|know)\b",
+    re.IGNORECASE,
+)
 _NAMED = re.compile(r"Player(\d+)")
 # Each alternative names a seat in a different group; use ``_voted_seats``.
 _VOTE_FOR = re.compile(
@@ -145,7 +152,7 @@ def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
         return  # its content is not evidence about anyone else
     results = parse_results(text)
     results.pop(msg.sender, None)
-    if _SEER_CLAIM.search(text):
+    if _SEER_CLAIM.search(text) or (results and _INVESTIGATED.search(text)):
         claim = talk.claims.setdefault(msg.sender, SeerClaim(msg.sender, msg.day))
         claim.results.update(results)
     elif msg.sender in talk.claims:

@@ -156,3 +156,33 @@ def test_partner_fishing_in_private_is_flagged(text):
 
 def test_ordinary_private_chat_is_not_fishing():
     assert table("Can you explain why you voted Player5 yesterday?", sender=4, to=[0]).fishers == set()
+
+
+# ------------------------------------------- seer reports without the word "seer" (seen in a real game)
+
+
+@pytest.mark.parametrize(
+    "text, results",
+    [
+        ("I investigated Player4 and they are a villager, so I suspect Player2 because they haven't spoken much yet.", {4: "villager"}),
+        ("I saw Player4 is a villager, so I suspect Player2 because they haven't spoken much.", {4: "villager"}),
+        ("I checked Player3 last night and they are a wolf.", {3: "wolf"}),
+    ],
+)
+def test_investigation_report_counts_as_a_seer_claim(text, results):
+    talk = table(text, sender=1)
+    assert 1 in talk.claims
+    assert talk.claims[1].results == results
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I saw Player3 vote for a villager.",
+        "I checked the votes and Player3 looks suspicious.",
+        "I suspect Player2 because they haven't spoken much yet.",
+        "I know Player3 accused Player5 of being a wolf.",
+    ],
+)
+def test_ordinary_remarks_are_not_seer_claims(text):
+    assert table(text, sender=1).claims == {}

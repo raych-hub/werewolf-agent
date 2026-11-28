@@ -67,7 +67,7 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         return _claim_draft(memory)  # something changed since our first message (an accusation, a rival claim)
     if speech.public_sent == 1 and not speech.replied and _accused_since(memory, a, speech):
         speech.replied = True
-        return _defense(memory)
+        return _defense(memory, a)
     return None
 
 
@@ -132,8 +132,13 @@ def _claim_text(memory: GameMemory) -> str:
     return text
 
 
-def _defense(memory: GameMemory) -> Draft:
+def _defense(memory: GameMemory, a: Assessment) -> Draft:
     p = memory.label
+    for seat, claim in sorted(a.talk.claims.items()):
+        if claim.results.get(memory.my_seat) == "villager" and a.claim_status.get(seat) in (CONFIRMED, CREDIBLE):
+            if a.claim_status[seat] == CONFIRMED:
+                return Draft(f"{p(seat)} was the seer, and their check cleared me: villager. Look at their other results too.")
+            return Draft(f"{p(seat)} says they are the seer and checked me: villager. Ask them, and watch who attacks me.")
     mine = [(v.day, v.votes.get(memory.my_seat)) for v in sorted(memory.votes, key=lambda v: v.day)]
     mine = [(d, t) for d, t in mine if t is not None][-3:]
     if not mine:
