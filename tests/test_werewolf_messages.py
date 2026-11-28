@@ -29,7 +29,8 @@ def run_day(m, calls=6):
 def test_day_one_opening_line():
     m = memory(day=1)
     sent, _ = run_day(m)
-    assert sent[0].text.startswith("No votes or deaths to go on yet. Seer, if you found a wolf, name it now.")
+    assert sent[0].text.startswith("No votes or deaths yet, so nobody has real evidence")
+    assert "Seer" not in sent[0].text  # we may be the seer: never ask the seer to reveal
     assert all(len(d.text.split()) <= MAX_WORDS for d in sent)
     assert len([d for d in sent if d.to is None]) == 1  # nobody accused us: no second message
 
@@ -56,7 +57,7 @@ def test_two_seer_claims_vote_one_of_them():
 def test_seer_claims_a_found_wolf_with_full_results():
     m = memory(role="seer", day=2, seer={6: "villager", 10: "wolf"})
     claim = run_day(m)[0][0]
-    assert claim.claim and claim.text == "I'm the seer. Night 1: Player6 villager. Night 2: Player10 WOLF. Vote Player10."
+    assert claim.claim and claim.text == "I'm the seer. Check 1: Player6 villager. Check 2: Player10 WOLF. Vote Player10."
 
 
 def test_seer_with_only_villagers_waits_on_day_one():

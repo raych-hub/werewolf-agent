@@ -92,7 +92,7 @@ def test_villager_abstains_with_no_evidence_but_not_when_the_village_cannot_affo
 
 
 def test_nobody_abstains_when_there_is_something_to_go_on():
-    named = memory(messages=[say(4, "Player3 is suspicious, vote Player3.")])
+    named = memory(messages=[say(4, "Player3 is suspicious, vote Player3.")], dead={11: ("villager", "night_kill", 2)}, day=2)
     assert seat_of(policies.choose_vote(named, votes_for([1, 3, 5]))) == 3
     claimed = memory(messages=[say(4, "I am the seer. Player9 is a wolf.")])
     assert seat_of(policies.choose_vote(claimed, votes_for([1, 3, 9]))) == 9

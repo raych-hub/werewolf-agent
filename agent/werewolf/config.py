@@ -75,6 +75,9 @@ ABSTAIN_MIN_MARGIN = 3
 ABSTAIN_MAX_STREAK = 1
 NO_EVIDENCE_SPREAD = 0.05  # candidates whose suspicion differs by less than this are "equally suspect"
 NO_EVIDENCE_HEAT = 1.0  # a seat with at least this much accusation today counts as evidence
+# Before any vote or death, every accusation is a guess ("they're quiet"). On that first day talk alone is not
+# evidence: a villager abstains and says so, unless a trusted seer result names a wolf.
+DAY1_TALK_IS_NOT_EVIDENCE = True
 
 # Never vote for a lone seer claimant nobody contradicts (the probable seer) while other seats remain.
 PROTECT_LONE_SEER_CLAIMANT = True

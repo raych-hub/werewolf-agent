@@ -114,12 +114,12 @@ def test_villager_votes_a_trusted_wolf_and_abstains_only_with_no_evidence():
     m = memory(messages=[say(3, "I am the seer. Player9 is a wolf. Vote Player9.")])
     assert seat_of(policies.choose_vote(m, votes_for([1, 3, 5, 9]))) == 9
     assert policies.choose_vote(memory(), votes_for([1, 3, 5])).label == "Abstain"  # nothing to go on, margin 6
-    named = memory(messages=[say(4, "Player3 is suspicious, vote Player3.")])
-    assert seat_of(policies.choose_vote(named, votes_for([1, 3, 5]))) == 3  # the table names someone: follow it
+    named = memory(messages=[say(4, "Player3 is suspicious, vote Player3.")], dead={11: ("villager", "night_kill", 2)}, day=2)
+    assert seat_of(policies.choose_vote(named, votes_for([1, 3, 5]))) == 3  # after a death the table's pick counts
 
 
 def test_close_call_backs_the_seat_the_table_names():
-    m = memory(messages=[say(4, "Player6 is suspicious, vote Player6."), say(5, "I agree, vote Player6.")])
+    m = memory(messages=[say(4, "Player6 is suspicious, vote Player6."), say(5, "I agree, vote Player6.")], dead={11: ("villager", "night_kill", 2)}, day=2)
     assert seat_of(policies.choose_vote(m, votes_for([2, 6, 8]))) == 6
 
 

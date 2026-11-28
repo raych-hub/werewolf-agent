@@ -95,6 +95,8 @@ def no_evidence(memory: GameMemory, a: Assessment) -> bool:
     scores = [a.suspicion.get(s, 0) for s in candidates]
     if max(scores) - min(scores) > config.NO_EVIDENCE_SPREAD:
         return False
+    if config.DAY1_TALK_IS_NOT_EVIDENCE and not memory.votes and not memory.deaths:
+        return True
     return not any(a.talk.heat_today.get(s, 0) >= config.NO_EVIDENCE_HEAT for s in seats)
 
 

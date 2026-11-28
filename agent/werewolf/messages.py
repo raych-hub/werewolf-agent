@@ -18,10 +18,10 @@ decide to share.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import config
-from .memory import SEER, WOLF, GameMemory
+from .memory import SEER, VILLAGER, WOLF, GameMemory
 from .policies import seer_should_claim, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats
 
@@ -92,11 +92,36 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
 # ------------------------------------------------------------------ templates
 
 
+ASK_SEER = "Seer, if you have a result, share it now."
+
+
 def _first_message(memory: GameMemory, a: Assessment) -> Draft:
+    """Our opening line. From day 2, a plain villager also asks the seer to share, when nobody has claimed yet.
+    Never on day 1 (a claim then mostly gets the seer killed), never from the seer, and wolves keep their own line."""
+    draft = _opening_draft(memory, a)
+    if (
+        memory.role == VILLAGER
+        and (memory.day or 1) >= 2
+        and not a.talk.claims
+        and draft.to is None
+        and not draft.claim
+        and len((draft.text + " " + ASK_SEER).split()) <= config.OUR_MAX_WORDS
+    ):
+        return replace(draft, text=f"{draft.text} {ASK_SEER}")
+    return draft
+
+
+def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
     if memory.role == SEER and seer_should_claim(memory, a):
         return _claim_draft(memory)
     others_claimed = any(seat != memory.my_seat for seat in a.talk.claims)
     if not memory.votes and not memory.deaths and not others_claimed:
+        if memory.role != WOLF and should_abstain(memory, a):
+            # Never ask the seer to reveal here: we may be the seer, and a villager's ask only helps the wolves.
+            return Draft(
+                "No votes or deaths yet, so nobody has real evidence, and silence is not evidence. "
+                "I'll abstain today rather than vote on a guess. I suggest everyone does the same."
+            )
         return Draft(
             "No votes or deaths to go on yet. Seer, if you found a wolf, name it now. "
             "Otherwise I'll back the first suspect someone gives a real reason for."
@@ -128,7 +153,7 @@ def _claim_text(memory: GameMemory) -> str:
     p = memory.label
     results = list(memory.seer_results.items())
     wolves = [s for s, r in results if r == WOLF and s in memory.alive]
-    parts = [f"Night {i + 1}: {p(s)} {'WOLF' if r == WOLF else 'villager'}." for i, (s, r) in enumerate(results)]
+    parts = [f"Check {i + 1}: {p(s)} {'WOLF' if r == WOLF else 'villager'}." for i, (s, r) in enumerate(results)]
     tail = f" Vote {p(wolves[0])}." if wolves else ""  # noqa: E501
     text = "I'm the seer. " + " ".join(parts) + tail
     while len(text.split()) > config.OUR_MAX_WORDS and len(parts) > 1:
