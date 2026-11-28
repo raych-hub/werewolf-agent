@@ -41,6 +41,10 @@ SUSPICION = {
     # A night-kill victim had accused this seat: wolves silence the people who accuse them, so the
     # accused seat is more suspicious (this was -0.6, which pointed the wrong way).
     "killed_accuser": 1.0,
+    # Accusing (or voting for) a seat that a credible or confirmed seer cleared. A wolf has no way to know the
+    # seat is innocent, but a villager who heard the claim does, so this is weak-to-medium evidence. Added once
+    # per cleared seat the player accused.
+    "accused_cleared_villager": 0.6,
     "quiet": 0.0,  # official strategy: don't suspect someone only for being quiet
 }
 # When suspicion is this close to the top score, prefer the seat the table is

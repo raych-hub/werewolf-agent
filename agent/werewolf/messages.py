@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from . import config
 from .memory import SEER, WOLF, GameMemory
 from .policies import seer_should_claim, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
-from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment
+from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats
 
 
 @dataclass
@@ -68,6 +68,11 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
     if speech.public_sent == 1 and not speech.replied and _accused_since(memory, a, speech):
         speech.replied = True
         return _defense(memory, a)
+    if speech.public_sent == 1 and not speech.replied:
+        defence = _defend_cleared(memory, a)
+        if defence is not None:
+            speech.replied = True
+            return defence
     return None
 
 
@@ -130,6 +135,21 @@ def _claim_text(memory: GameMemory) -> str:
         parts.pop(0)  # keep the newest results when the list gets long
         text = "I'm the seer. " + " ".join(parts) + tail
     return text
+
+
+def _defend_cleared(memory: GameMemory, a: Assessment) -> Draft | None:
+    """Speak up for a living seat a credible or confirmed seer cleared, when the table is accusing them."""
+    p = memory.label
+    cleared = cleared_seats(memory, a.talk, a.claim_status)
+    for target, claimant in sorted(cleared.items(), key=lambda kv: -a.talk.heat_today.get(kv[0], 0)):
+        if target == memory.my_seat or claimant == memory.my_seat or target not in memory.alive:
+            continue
+        if a.talk.heat_today.get(target, 0) < config.SEER_CLEARED_ACCUSED_HEAT:
+            continue
+        if a.claim_status.get(claimant) == CONFIRMED:
+            return Draft(f"{p(claimant)} was the seer and cleared {p(target)}: villager. Whoever votes {p(target)} is ignoring a confirmed check.")
+        return Draft(f"{p(claimant)} says they are the seer and cleared {p(target)}: villager. Who is accusing {p(target)} without a reason?")
+    return None
 
 
 def _defense(memory: GameMemory, a: Assessment) -> Draft:

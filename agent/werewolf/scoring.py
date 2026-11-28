@@ -68,6 +68,21 @@ def trusted_results(memory: GameMemory, talk: TableTalk, status: dict[int, str])
     return trusted
 
 
+def cleared_seats(memory: GameMemory, talk: TableTalk, status: dict[int, str]) -> dict[int, int]:
+    """Seat -> the claimant (or our own seat, for our checks) that cleared it, for every seat a credible or
+    confirmed seer called a villager. Includes us when a seer cleared us."""
+    out: dict[int, int] = {}
+    for seat, st in status.items():
+        if st in (CONFIRMED, CREDIBLE) and seat in talk.claims:
+            for target, result in talk.claims[seat].results.items():
+                if result == "villager" and target != seat:
+                    out.setdefault(target, seat)
+    for target, result in memory.seer_results.items():
+        if result == "villager":
+            out[target] = memory.my_seat
+    return out
+
+
 def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str], trusted: dict[int, str]) -> dict[int, float]:
     w = config.SUSPICION
     me = memory.my_seat
@@ -77,6 +92,7 @@ def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str]
     hidden_wolves = max(0, memory.wolves_left - len(known_wolves) - (1 if memory.role == WOLF else 0))
     base = hidden_wolves / max(1, len(unknown))
     revealed = {s: d.role for s, d in memory.deaths.items()}
+    cleared = cleared_seats(memory, talk, status)
     night_victims = [s for s, d in memory.deaths.items() if d.cause == "night_kill"]
 
     scores: dict[int, float] = {}
@@ -112,6 +128,9 @@ def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str]
         for target, weight in talk.accusations.get(seat, {}).items():
             if target in revealed and weight >= 2:
                 score += w["accused_revealed_wolf"] if revealed[target] == WOLF else w["accused_revealed_villager"]
+        for target, weight in talk.accusations.get(seat, {}).items():
+            if weight >= 1.0 and target in cleared and cleared[target] != seat and target != seat:
+                score += w["accused_cleared_villager"]
         for victim in night_victims:
             if talk.accusations.get(victim, {}).get(seat, 0) >= 2:
                 score += w["killed_accuser"]
