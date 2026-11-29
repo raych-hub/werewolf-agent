@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from . import config
 from .memory import ChatRecord, GameMemory
 
 _SEER_CLAIM = re.compile(
@@ -71,6 +72,18 @@ _FILLER = _NEGATIONS | {
 }
 _WINDOW_END = re.compile(r"[.!?;\n]|Player\d")
 _HEDGE_BEFORE = re.compile(r"\b(?:if|whether|maybe|suppose|unless)\b[^.!?;]{0,12}$", re.IGNORECASE)
+# "so I suspect Player5 as the wolf", "I think Player2 is a wolf": a guess, not a check (SEER_GUESS_IS_NOT_A_RESULT).
+_GUESS_BEFORE = re.compile(
+    r"\b(?:suspect\w*|think|thinks|believe\w*|guess\w*|lean\w*|feel|bet|probably|likely|might|could|seems?)\b"
+    r"(?:\s+(?:that|it's|its|it\s+is|strongly|really|now|also))*\s*$",
+    re.IGNORECASE,
+)
+# "I investigated Player5; they are a wolf": the verdict follows a semicolon or comma after the checked seat.
+_CHECKED_THEN = re.compile(
+    r"\b(?:investigated|checked|inspected|examined)\s+Player(\d+)\s*[;,:]\s*(?:and\s+)?(?:they|he|she)\s+"
+    r"(?:are|is|was|were)\s+(?:a\s+|an\s+)?(werewolf|wolf|villager|innocent)\b",
+    re.IGNORECASE,
+)
 _WOLF_BEFORE = re.compile(
     r"\b(?:werewolf|wolf)\s*(?:is|=|:|-)\s*Player(\d+)|\bfound\s+(?:an?\s+|the\s+)?(?:werewolf|wolf)\s*[:,-]?\s*Player(\d+)",
     re.IGNORECASE,
@@ -126,11 +139,15 @@ def parse_results(text: str) -> dict[int, str]:
     for m in _NAMED.finditer(text):
         if _HEDGE_BEFORE.search(text[max(0, m.start() - 18) : m.start()]):
             continue  # "if Player3 is a wolf..." is not a result
+        if config.SEER_GUESS_IS_NOT_A_RESULT and _GUESS_BEFORE.search(text[max(0, m.start() - 30) : m.start()]):
+            continue  # "so I suspect Player5 as the wolf" is a guess
         rest = text[m.end() : m.end() + 60]
         stop = _WINDOW_END.search(rest)
         verdict = _verdict(rest[: stop.start()] if stop else rest)
         if verdict:
             out[int(m.group(1))] = verdict
+    for m in _CHECKED_THEN.finditer(text):
+        out.setdefault(int(m.group(1)), "wolf" if m.group(2).lower() in _WOLF_WORDS else "villager")
     for m in _WOLF_BEFORE.finditer(text):
         out.setdefault(int(next(g for g in m.groups() if g)), "wolf")
     return out

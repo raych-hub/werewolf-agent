@@ -62,6 +62,14 @@ BANDWAGON_ALSO_WOLF_VOTES = True
 # game has at most 3 wolves, so if 4 or more voted for the same villager, at least one of them was a villager and
 # the vote proves nothing about any single voter. (A table where most of the votes went one way is also out.)
 FACT_MAX_VOTERS = 3
+# Villagers and the seer follow the same rule. Before, a villager could open with "On day 1 they voted for Player0,
+# who was a villager" when 5 of 7 had voted that way; in practice (Nov 29, game 395f94ed) that pushed a vote onto a
+# villager and split a 5-player day into a tie, which lost the game. Without such a fact a villager names nobody.
+VILLAGE_FACTS_DISTINGUISH = True
+# Inside a seer claim, a seat named after a guessing word ("so I suspect Player5 as the wolf") is the claimant's
+# guess, not a check result. Medium agents phrase their checks that way; reading the guess as a result made us vote
+# out villagers and call a real seer's claim false (games 7ce84b9b, 395f94ed).
+SEER_GUESS_IS_NOT_A_RESULT = True
 
 # Seer claim timing. A seer who only has results on dead seats, or who cleared nobody under attack, gains
 # nothing by claiming and is usually killed the next night. Besides the emergency triggers (found a wolf,

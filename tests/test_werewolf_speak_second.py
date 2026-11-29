@@ -58,7 +58,7 @@ def test_speak_second_off_restores_the_instant_opening(monkeypatch):
 
 
 def test_with_nothing_to_answer_we_say_where_we_stand_once_then_end():
-    m = memory(dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1, 3: 1, 5: 2}, 1)])
+    m = memory(dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1, 3: 1, 5: 2, 4: 2, 6: 2, 8: 9}, 1)])
     speech = Speech()
     first = _send(m, speech)
     second = _send(m, speech)

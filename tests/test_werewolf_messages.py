@@ -39,7 +39,7 @@ def test_day_one_opening_line():
 
 
 def test_later_day_names_one_suspect_with_a_public_fact():
-    m = memory(dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1, 3: 1, 5: 2}, 1)])
+    m = memory(dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1, 3: 1, 5: 2, 4: 2, 6: 2, 8: 9}, 1)])
     text = run_day(m)[0][0].text
     assert text.startswith("I'm voting Player")
     assert "On day 1 they voted for Player1, who was a villager." in text

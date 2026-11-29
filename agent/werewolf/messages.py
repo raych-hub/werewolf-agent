@@ -257,9 +257,13 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
     claimant = _trusted_claimant_naming(memory, a, target)
     if claimant is not None:
         return Draft(f"{p(claimant)}'s seer claim fits the votes so far. I'm voting {p(target)}, their wolf result.", target=target)
-    reason = _reason(memory, a, target, distinguishing=memory.role == WOLF)
+    distinguishing = memory.role == WOLF or config.VILLAGE_FACTS_DISTINGUISH
+    reason = _reason(memory, a, target, distinguishing=distinguishing)
     if reason:
         return Draft(f"I'm voting {p(target)}. {reason} Who backs this?", target=target)
+    if memory.role != WOLF and config.VILLAGE_FACTS_DISTINGUISH:
+        # No fact that sets anyone apart: don't hand the table a name to pile onto on a guess.
+        return Draft("No clear read yet. I will vote for whoever the facts point to; give me a vote or a death, not a feeling.")
     return Draft(f"Few facts so far. I lean {p(target)}; tell me why not.", target=target)
 
 
