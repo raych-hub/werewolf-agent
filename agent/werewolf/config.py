@@ -89,6 +89,24 @@ DAY1_TALK_IS_NOT_EVIDENCE = True
 # abstaining with no evidence on later days is unchanged (ABSTAIN_NO_EVIDENCE).
 ABSTAIN_ON_DAY1 = False
 
+# Speak second (villager and seer). Our rules answer in milliseconds, so in every practice game we opened the
+# day's discussion, and our opening line read as someone steering the table ("they keep directing the
+# conversation"); against Strong agents we were often the night-1 kill. With this on, when nobody else has spoken
+# yet, we wait SPEAK_SECOND_PAUSE seconds before our opening line, so the reference agents post first. The
+# platform refuses a chat once we have ended our turn, so waiting means pausing inside our own turn.
+SPEAK_SECOND = True
+SPEAK_SECOND_PAUSE = 4.0
+# Keep listening (every role). Before this, once we had nothing new to say we ended our turn after one message,
+# so we never saw or answered later accusations: Medium agents accused us six times in one day for being
+# "silent" and we said nothing. With this on, instead of ending our turn we pause LISTEN_PAUSE seconds and post
+# one short line restating where we stand, which keeps our turn open so we can answer whoever accuses us.
+KEEP_LISTENING = True
+LISTEN_PAUSE = 8.0
+# Public messages a day at most (opening line, the listening line, one answer); the platform allows 5.
+MAX_PUBLIC_MESSAGES = 3
+# Never pause into the end of the window: a chat after it closes is refused.
+PAUSE_MARGIN_SECONDS = 15.0
+
 # Never vote for a lone seer claimant nobody contradicts (the probable seer) while other seats remain.
 PROTECT_LONE_SEER_CLAIMANT = True
 

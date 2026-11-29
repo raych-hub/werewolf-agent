@@ -77,7 +77,10 @@ def test_seer_can_claim_in_her_second_message_when_an_accusation_arrives():
     second = plan_message(m, assess(m), speech)
     assert second is not None and second.claim and "seer" in second.text.lower() and "Player4 villager" in second.text
     record_sent(m, speech, second)
-    assert plan_message(m, assess(m), speech) is None  # the claim is out; nothing more to say unless accused
+    third = plan_message(m, assess(m), speech)
+    assert third is not None and third.kind == "listen"  # the claim is out; only our stance, unless accused
+    record_sent(m, speech, third)
+    assert plan_message(m, assess(m), speech) is None  # three public messages: done for the day
 
 
 # -------------------------------------------------------------------- abstaining

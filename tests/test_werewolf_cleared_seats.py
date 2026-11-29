@@ -53,4 +53,5 @@ def test_no_defense_when_nobody_accuses_the_cleared_seat():
     a = assess(m)
     speech = Speech()
     record_sent(m, speech, plan_message(m, a, speech))
-    assert plan_message(m, a, speech) is None
+    second = plan_message(m, a, speech)
+    assert second is not None and second.kind == "listen" and "cleared" not in second.text  # no defence, just our stance

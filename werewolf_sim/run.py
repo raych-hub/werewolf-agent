@@ -8,12 +8,16 @@ the difference between them is the agent, not luck.
 
 from __future__ import annotations
 
+import os
 import random
 import statistics
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from agent.werewolf import config
+
+# Our agent's real-time waits (speak second, keep listening) mean nothing in a turn-based simulation.
+os.environ.setdefault("WEREWOLF_PAUSES", "0")
 
 from . import bots
 from .engine import SEER, VILLAGER, WOLF, GameResult, SimGame

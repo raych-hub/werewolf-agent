@@ -40,11 +40,14 @@ PUBLIC_SUMMARY = {
 
 
 class WerewolfAgent:
-    def __init__(self, *, log: bool | None = None) -> None:
+    def __init__(self, *, log: bool | None = None, pauses: bool | None = None) -> None:
         self.memory = GameMemory()
         self.speech = Speech()
         if log is None:
             log = os.environ.get("WEREWOLF_LOG", "1") != "0"
+        if pauses is None:  # the simulator and the tests turn the real-time waits off
+            pauses = os.environ.get("WEREWOLF_PAUSES", "1") != "0"
+        self._pauses = pauses
         self._log_enabled = log
         self._log: GameLog | NullLog | None = None
         self.errors: list[str] = []
@@ -79,17 +82,23 @@ class WerewolfAgent:
     def choose_message(self, state: Any, context: Any) -> Any:
         _require_werewolf(context)
         blocked = None
+        paused = 0.0
         try:
             self.memory.update(state, context)
             decision = TERMINATE_MESSAGING
             if not self.memory.eliminated:
                 assessment = assess(self.memory)
                 draft = plan_message(self.memory, assessment, self.speech)
+                if draft is not None and draft.kind == "listen" and self._pauses and _seconds_to_spare(state) < draft.pause:
+                    draft = None  # too close to the end of the window to wait and still be heard
                 if draft is None:
                     self.speech.ended = True  # every later call this day ends the turn too
                 else:
                     blocked = leak_check(self.memory, assessment, draft)
                     if blocked is None:
+                        if draft.pause > 0 and self._pauses:
+                            paused = max(0.0, min(draft.pause, _seconds_to_spare(state)))
+                            time.sleep(paused)  # the table keeps talking; we see it on our next call
                         record_sent(self.memory, self.speech, draft)
                         decision = SendMessage(draft.text, None if draft.to is None else [draft.to])
         except Exception as exc:  # noqa: BLE001 - see module docstring
@@ -104,6 +113,7 @@ class WerewolfAgent:
             ],
             sent=None if decision is TERMINATE_MESSAGING else {"text": decision.content, "to": decision.recipients},
             blocked=blocked,
+            paused=paused,
             state=_loggable_state(state),  # full state, so real games can become test fixtures
         )
         return decision
@@ -142,6 +152,15 @@ def _require_werewolf(context: Any) -> None:
             f"This is the Werewolf agent, but it was given a {game_type!r} game. "
             "Run your Pokémon agent for Pokémon games, in its own process."
         )
+
+
+def _seconds_to_spare(state: Any) -> float:
+    """How long we can wait before speaking and still be heard: the window's time left minus a safety margin.
+    Unknown time left (an older server) allows the full pause."""
+    left = (getattr(state, "raw", None) or {}).get("messaging_seconds_left")
+    if not isinstance(left, (int, float)):
+        return float("inf")
+    return float(left) - config.PAUSE_MARGIN_SECONDS
 
 
 def _loggable_state(state: Any) -> dict:

@@ -103,7 +103,8 @@ def test_no_follow_up_until_the_accused_answers():
     speech = Speech()
     first = plan_message(m, assess(m), speech)
     record_sent(m, speech, first)
-    assert plan_message(m, assess(m), speech) is None
+    second = plan_message(m, assess(m), speech)
+    assert second is not None and second.kind == "listen"  # not the follow-up: the accused has not answered
 
 
 def test_wolf_copies_the_leading_accusation_but_never_names_itself_or_an_ally():

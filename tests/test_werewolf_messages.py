@@ -33,7 +33,9 @@ def test_day_one_opening_line():
     assert "abstain" not in sent[0].text.lower()  # ABSTAIN_ON_DAY1 is off: we vote on day 1
     assert "Seer" not in sent[0].text  # we may be the seer: never ask the seer to reveal
     assert all(len(d.text.split()) <= MAX_WORDS for d in sent)
-    assert len([d for d in sent if d.to is None]) == 1  # nobody accused us: no second message
+    public = [d for d in sent if d.to is None]
+    assert len(public) == 2 and public[1].kind == "listen"  # nobody accused us: one "still here" line, then we end
+    assert public[0].pause > 0  # nobody else has spoken yet: we let the table open the day
 
 
 def test_later_day_names_one_suspect_with_a_public_fact():
@@ -77,14 +79,14 @@ def test_seer_claim_stays_within_the_word_limit():
 def test_replies_once_when_accused_then_stops():
     m = memory(dead={1: ("villager", "vote", 1)}, votes=[(1, {0: 5, 3: 1}, 1)])
     sent, speech = run_day(m)
-    assert len(sent) == 1
+    assert len(sent) == 2 and sent[1].kind == "listen"  # our line, then "still voting" to keep our turn open
     m.messages.append(ChatRecord(99, 2, 6, [], "Player0 is lying, vote Player0."))
     a = assess(m)
     reply = plan_message(m, a, speech)
     assert reply.text == "Check my votes: day 1 Player5. Judge me on those, not on who is loudest."
     record_sent(m, speech, reply)
     m.messages.append(ChatRecord(100, 2, 7, [], "Still think Player0 is a liar, vote Player0."))
-    assert plan_message(m, assess(m), speech) is None  # at most 2 public messages a day
+    assert plan_message(m, assess(m), speech) is None  # at most 3 public messages a day, one answer
 
 
 def test_wolf_tells_each_ally_the_kill_first_from_day_two_then_speaks_publicly(monkeypatch):

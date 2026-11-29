@@ -1,8 +1,10 @@
 """Discussion messages (build step 7), in the approved style:
 
-- At most 2 public messages a day, 40 words each. The first goes out on the
-  first call of the window; the second only to answer an accusation made
-  after our first message. Then we end our turn.
+- At most MAX_PUBLIC_MESSAGES (3) public messages a day, 40 words each. A
+  villager or seer waits a few seconds before the first one when nobody has
+  spoken yet (SPEAK_SECOND). Later ones answer an accusation made after our
+  first message; with nothing to answer we wait a few seconds and say where
+  we stand once (KEEP_LISTENING), so our turn stays open. Then we end it.
 - Every claim cites a public fact (a vote, a death, a seer claim). One
   suspect per message, named by seat, so the village's votes don't split.
 - Wolves also send one private message to each living fellow wolf with the
@@ -34,6 +36,7 @@ class Draft:
     claim: bool = False  # this message is our deliberate seer claim
     target: int | None = None  # the seat this message asks the table to vote for
     kind: str | None = None  # "fact" | "callout" | "copy": what a wolf's accusation rests on
+    pause: float = 0.0  # seconds to wait before sending (speak second, keep listening); the runtime only
 
 
 @dataclass
@@ -56,6 +59,7 @@ class Speech:
     abstained: bool = False  # our opening message told the table we would abstain
     exposed: set[int] = field(default_factory=set)  # claimants we called out for claiming a dead seer's role
     rebutted: bool = False  # we have answered someone who pushed back on abstaining
+    listened: bool = False  # we have sent today's "still here" line to keep our turn open
 
     def new_day(self, day: int | None) -> None:
         if day != self.day:
@@ -70,7 +74,9 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         switch = _switch_message(memory, a, speech)
         if switch is not None:
             return switch
-    if memory.role != WOLF and speech.public_sent < 2:
+    if speech.public_sent >= config.MAX_PUBLIC_MESSAGES:
+        return _ally_message(memory, a, speech) if memory.role == WOLF else None
+    if memory.role != WOLF:
         expose = _expose_message(memory, a, speech)
         if expose is not None:
             return expose
@@ -86,12 +92,15 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
                 return private  # nothing strong to say: tell the ally the kill, then wait for the table
         return _wolf_public(memory, a)
     if speech.public_sent == 0:
-        return _first_message(memory, a)
+        first = _first_message(memory, a)
+        if config.SPEAK_SECOND and memory.role != WOLF and first.to is None and not _others_spoke_today(memory):
+            first = replace(first, pause=config.SPEAK_SECOND_PAUSE)  # let the table open the day
+        return first
     if memory.role == WOLF:
         private = _ally_message(memory, a, speech)
         if private is not None:
             return private
-    if memory.role == WOLF and speech.public_sent == 1 and not speech.followed:
+    if memory.role == WOLF and not speech.followed:
         follow = _wolf_followup(memory, a, speech)
         if follow is not None:
             speech.followed = True
@@ -101,17 +110,49 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         if rebuttal is not None:
             speech.rebutted = True
             return rebuttal
-    if memory.role == SEER and speech.public_sent == 1 and not speech.claimed and seer_should_claim(memory, a):
+    if memory.role == SEER and not speech.claimed and seer_should_claim(memory, a):
         return _claim_draft(memory)  # something changed since our first message (an accusation, a rival claim)
-    if speech.public_sent == 1 and not speech.replied and _accused_since(memory, a, speech):
+    if not speech.replied and _accused_since(memory, a, speech):
         speech.replied = True
-        return _defense(memory, a, speech)
-    if speech.public_sent == 1 and not speech.replied:
+        defence = _defense(memory, a, speech)
+        if defence is None and config.KEEP_LISTENING:
+            defence = _plain_defense(memory, speech)
+        return defence
+    if not speech.replied:
         defence = _defend_cleared(memory, a)
         if defence is not None:
             speech.replied = True
             return defence
+    if config.KEEP_LISTENING and not speech.listened:
+        speech.listened = True
+        return _listening_line(memory, speech)
     return None
+
+
+def _others_spoke_today(memory: GameMemory) -> bool:
+    return any(m.day == memory.day and not m.recipients and m.sender != memory.my_seat and m.content.strip() for m in memory.messages)
+
+
+def _listening_line(memory: GameMemory, speech: Speech) -> Draft:
+    """Instead of ending our turn (after which the platform refuses our chats), wait a few seconds and say where
+    we stand. Medium agents read a player who goes quiet as a wolf, and staying in lets us answer an accusation."""
+    p = memory.label
+    target = speech.public_target
+    if target is not None and target in memory.alive:
+        return Draft(f"Still voting {p(target)} unless someone gives me a better reason.", target=target, kind="listen", pause=config.LISTEN_PAUSE)
+    if not memory.votes and not memory.deaths:
+        return Draft("Still listening. Who has a reason I can check, beyond someone being quiet?", kind="listen", pause=config.LISTEN_PAUSE)
+    return Draft("Still listening. Point me to a vote or a death, not a feeling.", kind="listen", pause=config.LISTEN_PAUSE)
+
+
+def _plain_defense(memory: GameMemory, speech: Speech) -> Draft:
+    """Our answer to an accusation when no fact in the record helps us (the usual one is "they've been silent")."""
+    p = memory.label
+    accuser = _accuser_of_us(memory, speech)
+    target = speech.public_target
+    stance = f"I'm voting {p(target)}" if target is not None and target in memory.alive else "I vote on facts, not on who talks most"
+    to = f"{p(accuser)}, " if accuser is not None else ""
+    return Draft(f"{to}I've said where I stand: {stance}. Name one vote or claim of mine that's wrong.", kind="defense")
 
 
 def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
