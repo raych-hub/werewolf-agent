@@ -137,9 +137,11 @@ def no_evidence(memory: GameMemory, a: Assessment) -> bool:
 
 def should_abstain(memory: GameMemory, a: Assessment) -> bool:
     """A non-wolf with no evidence abstains rather than add a vote to a likely villager, while the village
-    can afford a day without an elimination."""
+    can afford a day without an elimination. Never on the first day unless ABSTAIN_ON_DAY1 is on."""
+    first_day = not memory.votes and not memory.deaths
     return (
         config.ABSTAIN_NO_EVIDENCE
+        and (config.ABSTAIN_ON_DAY1 or not first_day)
         and memory.role != WOLF
         and memory.margin >= config.ABSTAIN_MIN_MARGIN
         and memory.no_elimination_streak <= config.ABSTAIN_MAX_STREAK

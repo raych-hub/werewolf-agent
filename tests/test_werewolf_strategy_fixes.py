@@ -84,7 +84,8 @@ def test_seer_can_claim_in_her_second_message_when_an_accusation_arrives():
 
 
 def test_villager_abstains_with_no_evidence_but_not_when_the_village_cannot_afford_it():
-    assert policies.choose_vote(memory(), votes_for([1, 3, 5])).label == "Abstain"
+    quiet = memory(dead={11: ("villager", "night_kill", 2)})  # after a death (first-day abstaining is off)
+    assert policies.choose_vote(quiet, votes_for([1, 3, 5])).label == "Abstain"
     thin = memory(dead={s: ("villager", "night_kill", 1) for s in (1, 2, 3, 4, 5)})  # margin 1: must find a wolf
     assert thin.margin == 1 and policies.choose_vote(thin, votes_for([6, 7, 8])).label != "Abstain"
     stalled = memory(votes=[(1, {}, None), (2, {}, None)])  # two no-elimination days already: a third loses

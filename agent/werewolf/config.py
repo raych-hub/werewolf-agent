@@ -82,6 +82,12 @@ NO_EVIDENCE_HEAT = 1.0  # a seat with at least this much accusation today counts
 # Before any vote or death, every accusation is a guess ("they're quiet"). On that first day talk alone is not
 # evidence: a villager abstains and says so, unless a trusted seer result names a wolf.
 DAY1_TALK_IS_NOT_EVIDENCE = True
+# Abstaining on the first day (before any vote or death). OFF: in Strong practice games on AltruAgent (Nov 28),
+# every time we opened with "I'll abstain... I suggest everyone does the same", a reference agent called it a
+# wolf's stall and voted for us; we were voted out on day 1 as a villager and as the seer. LLM tables expect
+# villagers to vote from day 1. With this off, non-wolves vote on day 1 and never say they will abstain;
+# abstaining with no evidence on later days is unchanged (ABSTAIN_NO_EVIDENCE).
+ABSTAIN_ON_DAY1 = False
 
 # Never vote for a lone seer claimant nobody contradicts (the probable seer) while other seats remain.
 PROTECT_LONE_SEER_CLAIMANT = True

@@ -29,7 +29,8 @@ def run_day(m, calls=6):
 def test_day_one_opening_line():
     m = memory(day=1)
     sent, _ = run_day(m)
-    assert sent[0].text.startswith("No votes or deaths yet, so nobody has real evidence")
+    assert sent[0].text.startswith("No votes or deaths yet, so I'll back the first suspect")
+    assert "abstain" not in sent[0].text.lower()  # ABSTAIN_ON_DAY1 is off: we vote on day 1
     assert "Seer" not in sent[0].text  # we may be the seer: never ask the seer to reveal
     assert all(len(d.text.split()) <= MAX_WORDS for d in sent)
     assert len([d for d in sent if d.to is None]) == 1  # nobody accused us: no second message

@@ -169,6 +169,9 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
                 "I'll abstain today rather than vote on a guess. I suggest everyone does the same.",
                 kind="abstain",
             )
+        if memory.role != WOLF:
+            # We vote today (ABSTAIN_ON_DAY1 off), so say so, and never ask the seer to reveal: we may be the seer.
+            return Draft("No votes or deaths yet, so I'll back the first suspect someone gives a real reason for. I'm voting today. Who has a reason?")
         return Draft(
             "No votes or deaths to go on yet. Seer, if you found a wolf, name it now. "
             "Otherwise I'll back the first suspect someone gives a real reason for."

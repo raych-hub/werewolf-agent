@@ -1,4 +1,5 @@
-"""Tests on real game states from AltruAgent (a 7-seat Testing match, 2026-11-26).
+"""Tests on real game states from AltruAgent (a 7-seat Testing match, 2026-11-26, and a practice
+match against Reference Strong agents, 2026-11-28: the ``strong_*`` fixtures).
 
 The fixtures in tests/fixtures/werewolf_platform/ are the platform's own state
 payloads, anonymized (player names and ids replaced). They guard against any
@@ -55,7 +56,7 @@ def test_every_real_state_parses_cleanly(name):
     assert m.my_seat == state.raw["your_position"]
 
 
-@pytest.mark.parametrize("name", [n for n in ALL if n != "villager_day2_discussion"])
+@pytest.mark.parametrize("name", [n for n in ALL if not n.endswith("_discussion")])
 def test_every_real_move_is_legal(name):
     state = load(name)
     decision = WerewolfAgent(log=False).choose_action(state, context(state))
@@ -119,3 +120,18 @@ def test_real_discussion_is_read_and_answered_safely():
     if isinstance(decision, SendMessage):
         assert len(decision.content.split()) <= 40 and decision.recipients == []
         assert "Player4" not in decision.content or "seer" in decision.content.lower()
+
+
+def test_strong_day1_villager_votes_instead_of_abstaining():
+    """In this real game we abstained on day 1, a Reference Strong agent called it a wolf's stall, and we were
+    voted out. A villager now votes on day 1."""
+    state = load("strong_villager_day1_vote")
+    decision = WerewolfAgent(log=False).choose_action(state, context(state))
+    assert decision.action.label != "Abstain" and target_seat(decision.action) is not None
+
+
+def test_strong_day1_opening_says_we_will_vote():
+    state = load("strong_villager_day1_discussion")
+    decision = _validate_message_decision(WerewolfAgent(log=False).choose_message(state, context(state)))
+    assert isinstance(decision, SendMessage) and decision.recipients == []
+    assert "abstain" not in decision.content.lower() and "I'm voting today" in decision.content

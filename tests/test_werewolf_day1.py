@@ -1,4 +1,8 @@
-"""Day 1: talk is not evidence, so a villager abstains and says so; the seer's claim text avoids "Night N"."""
+"""Day 1: non-wolves vote and say so (ABSTAIN_ON_DAY1 off; abstaining got us voted out against Strong
+reference agents); with the switch on, talk is not evidence and a villager abstains and says so. The seer's
+claim text avoids "Night N"."""
+
+import pytest
 
 from agent.werewolf import policies
 from agent.werewolf.messages import Speech, plan_message
@@ -7,7 +11,26 @@ from agent.werewolf.scoring import assess
 from tests.test_werewolf_strategy import memory, say, seat_of, votes_for
 
 
-def test_day_one_table_pile_on_is_not_evidence():
+@pytest.fixture
+def day1_abstain_on(monkeypatch):
+    monkeypatch.setattr("agent.werewolf.config.ABSTAIN_ON_DAY1", True)
+
+
+@pytest.mark.parametrize("role", ["villager", "seer"])
+def test_day_one_non_wolves_vote_and_never_talk_about_abstaining(role):
+    m = memory(role=role, day=1, seer={6: "villager"} if role == "seer" else None)
+    assert policies.choose_vote(m, votes_for([1, 3, 5])).label != "Abstain"
+    draft = plan_message(m, assess(m), Speech())
+    assert draft is not None and "abstain" not in draft.text.lower() and "Seer" not in draft.text
+    assert "I'm voting today" in draft.text
+
+
+def test_day_one_backs_the_seat_the_table_names():
+    m = memory(messages=[say(4, "Player3 is suspicious, vote Player3."), say(5, "I agree, vote Player3.")])
+    assert seat_of(policies.choose_vote(m, votes_for([1, 3, 5]))) == 3
+
+
+def test_day_one_table_pile_on_is_not_evidence_when_day1_abstain_is_on(day1_abstain_on):
     m = memory(messages=[say(4, "Player3 is suspicious, vote Player3."), say(5, "I agree, vote Player3.")])
     assert policies.choose_vote(m, votes_for([1, 3, 5])).label == "Abstain"
 
@@ -17,7 +40,7 @@ def test_day_one_trusted_wolf_result_still_gets_a_vote():
     assert seat_of(policies.choose_vote(m, votes_for([1, 3, 9]))) == 9
 
 
-def test_seer_never_asks_the_seer_to_reveal_on_day_one():
+def test_seer_never_asks_the_seer_to_reveal_on_day_one(day1_abstain_on):
     m = memory(role="seer", seer={6: "villager"})
     draft = plan_message(m, assess(m), Speech())
     assert draft is not None and "Seer" not in draft.text and "abstain" in draft.text
