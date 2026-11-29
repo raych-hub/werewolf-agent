@@ -202,3 +202,15 @@ def test_a_plain_accusation_of_a_cleared_villager_still_counts():
     m = mem(role="seer", me=2, n=7, day=1, seer={1: "villager"}, messages=[say(6, "Player1 is a wolf, I'll vote Player1.", day=1)])
     a = assess(m)
     assert a.suspicion[6] > a.suspicion[3] + 0.3
+
+
+def test_a_wolf_never_cites_a_vote_that_more_than_three_players_cast():
+    # Four players (Player1, 2, 3, 6) voted the villager Player8: at least one was a villager, so it is no fact.
+    m = _wolf([(1, {1: 8, 2: 8, 3: 8, 6: 8, 4: 5, 5: 1, 7: 1}, 8)], [], dead={8: ("villager", "vote", 1)}, me=4)
+    d = _public(m)
+    assert d is None or "voted for Player8" not in d.text
+
+
+def test_a_wolf_may_cite_a_vote_that_three_or_fewer_players_cast():
+    m = _wolf([(1, {1: 8, 2: 8, 3: 8, 6: 5, 4: 5, 5: 1, 7: 1}, 8)], [], dead={8: ("villager", "vote", 1)}, me=4)
+    assert "voted for Player8" in _public(m).text

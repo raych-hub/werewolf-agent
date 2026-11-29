@@ -444,11 +444,12 @@ def _trusted_claimant_naming(memory: GameMemory, a: Assessment, target: int) -> 
 
 
 def _distinguishes(memory: GameMemory, vote, voted: int | None) -> bool:
-    """A vote is a fair point against someone only if it is not what most of the table did, and not what
-    we did ourselves: a wolf accusing "they voted the seer" while having done the same is caught at once."""
+    """A vote is a fair point against someone only if at most FACT_MAX_VOTERS players cast it (a game has at most
+    three wolves), and not what we did ourselves: a wolf accusing "they voted the seer" while having done the same is caught at once."""
     cast = [t for t in vote.votes.values() if t is not None]
-    share = sum(1 for t in cast if t == voted) / max(1, len(cast))
-    return share <= config.BANDWAGON_SHARE and vote.votes.get(memory.my_seat) != voted
+    voters = sum(1 for t in cast if t == voted)
+    small_enough = voters <= config.FACT_MAX_VOTERS and voters / max(1, len(cast)) <= config.BANDWAGON_SHARE
+    return small_enough and vote.votes.get(memory.my_seat) != voted
 
 
 def _reason(memory: GameMemory, a: Assessment, target: int, distinguishing: bool = False) -> str | None:

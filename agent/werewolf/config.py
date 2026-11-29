@@ -58,6 +58,10 @@ CLOSE_CALL = 0.15
 BANDWAGON_SHARE = 0.65
 BANDWAGON_DISCOUNT = 0.25
 BANDWAGON_ALSO_WOLF_VOTES = True
+# What a wolf may cite as a fact in a message: a vote only counts when at most this many players cast it. A class
+# game has at most 3 wolves, so if 4 or more voted for the same villager, at least one of them was a villager and
+# the vote proves nothing about any single voter. (A table where most of the votes went one way is also out.)
+FACT_MAX_VOTERS = 3
 
 # Seer claim timing. A seer who only has results on dead seats, or who cleared nobody under attack, gains
 # nothing by claiming and is usually killed the next night. Besides the emergency triggers (found a wolf,
