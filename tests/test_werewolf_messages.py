@@ -116,7 +116,10 @@ def test_wolf_tells_the_ally_first_and_waits_when_there_is_nothing_strong_to_say
     assert any(d.to is None for d in sent[1:])
 
 
-def test_wolf_speaks_first_by_default_even_without_a_fact():
+def test_wolf_speaks_first_when_the_wait_option_is_turned_off(monkeypatch):
+    from agent.werewolf import config
+
+    monkeypatch.setattr(config, "WOLF_WAIT_WITHOUT_FACT", False)
     m = memory(role="wolf", allies={4}, dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1}, 1)])
     sent, _ = run_day(m)
     assert sent[0].to is None

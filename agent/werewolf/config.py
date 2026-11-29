@@ -100,8 +100,9 @@ WOLF_ALLY_FIRST = False
 # Speak first only when a real fact or a mismatch applies; otherwise send the ally note, let the table talk, and
 # copy its leading accusation. OFF by default: in the simulator this still cost wolves about 0.31 points per
 # wolf seat (identical games, 1412 wolf seats), since real facts are rare early and the table anchors on the
-# first accuser. Turn on to try it against real LLM tables.
-WOLF_WAIT_WITHOUT_FACT = False
+# first accuser. ON for the tournament: against real LLM tables we want to be second, not first, and the sim's
+# bots anchor on the first accuser far more than LLM agents do. Set False to go back to speaking first.
+WOLF_WAIT_WITHOUT_FACT = True
 WOLF_CALLOUT_STEPS = ("fact", "callout", "copy")  # which steps of the wolf opening are on (for A/B tests)
 
 # Tie-breaks. Equal scores used to go to the lowest seat (everyone piled onto Player0 on day 1, and wolves
