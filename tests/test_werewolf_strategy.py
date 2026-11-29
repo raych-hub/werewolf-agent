@@ -72,8 +72,8 @@ def test_claim_statuses():
         say(8, "I am the seer. Player3 is a villager."),
     ])
     a = assess(m)
-    assert a.claim_status == {2: CONFIRMED, 4: FALSE, 6: FALSE, 8: CONTESTED}  # 8 claims after the real seer died
-    assert a.trusted == {7: "wolf"}
+    assert a.claim_status == {2: CONFIRMED, 4: FALSE, 6: FALSE, 8: FALSE}  # 8 claims after the real seer died: a lie
+    assert a.trusted == {7: "wolf", 6: "wolf", 8: "wolf"}  # the living false claimants (6 and 8) are certain wolves
 
 
 def test_two_live_claims_contest_each_other_and_one_claim_is_credible():

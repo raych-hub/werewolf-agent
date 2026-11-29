@@ -214,3 +214,43 @@ def test_a_wolf_never_cites_a_vote_that_more_than_three_players_cast():
 def test_a_wolf_may_cite_a_vote_that_three_or_fewer_players_cast():
     m = _wolf([(1, {1: 8, 2: 8, 3: 8, 6: 5, 4: 5, 5: 1, 7: 1}, 8)], [], dead={8: ("villager", "vote", 1)}, me=4)
     assert "voted for Player8" in _public(m).text
+
+
+def _dead_seer_table(role="villager", me=0):
+    from tests.test_werewolf_strategy import memory as mem
+
+    return mem(role=role, me=me, n=7, day=2, dead={6: ("seer", "night_kill", 1)},
+               messages=[say(2, "I am the seer. My result shows Player4 is a wolf. Vote Player4.", day=2)])
+
+
+def test_claiming_the_seer_after_the_seer_died_is_a_false_claim_and_a_certain_wolf():
+    from agent.werewolf.scoring import FALSE
+
+    m = _dead_seer_table()
+    a = assess(m)
+    assert a.claim_status[2] == FALSE and a.trusted[2] == "wolf" and a.suspicion[2] == 10.0
+
+
+def test_a_villager_announces_and_votes_the_exposed_claimant():
+    from agent.werewolf.policies import choose_vote
+    from agent.werewolf.messages import record_sent
+
+    m = _dead_seer_table()
+    speech = Speech()
+    d = plan_message(m, assess(m), speech)
+    assert d is not None and d.kind == "expose" and d.target == 2 and "Player6 was the seer and is dead" in d.text
+    assert leak_check(m, assess(m), d) is None
+    record_sent(m, speech, d)
+    nxt = plan_message(m, assess(m), speech)
+    assert nxt is None or nxt.kind != "expose"
+
+
+def test_a_wolf_does_not_expose_anyone_and_a_living_seer_claim_is_untouched():
+    from tests.test_werewolf_strategy import memory as mem
+    from agent.werewolf.scoring import FALSE
+
+    w = _dead_seer_table(role="wolf", me=1)
+    d = plan_message(w, assess(w), Speech())
+    assert d is None or d.kind != "expose"
+    alive = mem(role="villager", me=0, n=7, day=2, messages=[say(2, "I am the seer. Player4 is a wolf.", day=2)])
+    assert assess(alive).claim_status[2] != FALSE

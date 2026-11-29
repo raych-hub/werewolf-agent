@@ -24,7 +24,7 @@ from . import config
 from .callouts import vote_mismatches
 from .memory import SEER, VILLAGER, WOLF, GameMemory
 from .policies import bus_target, seer_should_claim, wolf_final_vote, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
-from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats
+from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats, exposed_claimants
 
 
 @dataclass
@@ -54,6 +54,7 @@ class Speech:
     followed: bool = False  # we have sent the second piece of evidence
     switched: int = 0  # times we told the table our vote changed
     abstained: bool = False  # our opening message told the table we would abstain
+    exposed: set[int] = field(default_factory=set)  # claimants we called out for claiming a dead seer's role
     rebutted: bool = False  # we have answered someone who pushed back on abstaining
 
     def new_day(self, day: int | None) -> None:
@@ -69,6 +70,10 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         switch = _switch_message(memory, a, speech)
         if switch is not None:
             return switch
+    if memory.role != WOLF and speech.public_sent < 2:
+        expose = _expose_message(memory, a, speech)
+        if expose is not None:
+            return expose
     if speech.public_sent == 0 and _wolf_opens_late(memory):
         # From day 2 a wolf tells the ally the kill plan first. The runner then waits for the next message,
         # so our public message comes after the table has started talking, not before.
@@ -120,6 +125,8 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
             speech.switched += 1
         if draft.kind == "abstain":
             speech.abstained = True
+        if draft.kind == "expose" and draft.target is not None:
+            speech.exposed.add(draft.target)
         if draft.kind in ("fact", "callout") and speech.accused is None:
             speech.accused, speech.used = draft.target, draft.kind
         if speech.first_seq is None:
@@ -393,6 +400,22 @@ def _defense(memory: GameMemory, a: Assessment, speech: Speech | None = None) ->
     return None  # no defence we can stand behind: say nothing rather than quote a bad record
 
 
+def _expose_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    """Someone claims to be the seer although the seer is already dead and revealed: they are lying, so they are a
+    wolf. Say so at once and ask for the vote."""
+    liars = sorted(s for s in exposed_claimants(memory, a.talk) if s not in speech.exposed)
+    dead_seers = sorted(s for s, d in memory.deaths.items() if d.role == SEER)
+    if not liars or not dead_seers:
+        return None
+    p = memory.label
+    return Draft(
+        f"{p(liars[0])} claims to be the seer, but {p(dead_seers[0])} was the seer and is dead. "
+        f"That makes {p(liars[0])} a wolf. Vote {p(liars[0])}.",
+        target=liars[0],
+        kind="expose",
+    )
+
+
 def _switch_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
     """Our vote will differ from the seat we named (a bus, or our target claimed seer): say so before the vote, so we
     never become the word-versus-vote mismatch we call out in others."""
@@ -571,6 +594,9 @@ def leak_check(memory: GameMemory, a: Assessment, draft: Draft) -> str | None:
 
 def _public_roles(memory: GameMemory, a: Assessment) -> dict[int, str]:
     roles = {s: ("wolf" if d.role == WOLF else "villager") for s, d in memory.deaths.items()}
+    if memory.role != WOLF:
+        for seat in exposed_claimants(memory, a.talk):
+            roles[seat] = "wolf"  # claims a dead seer's role: public, certain
     for seat, claim in a.talk.claims.items():
         if a.claim_status.get(seat) in (CREDIBLE, CONFIRMED):
             for t, r in claim.results.items():

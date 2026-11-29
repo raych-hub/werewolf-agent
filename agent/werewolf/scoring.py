@@ -31,14 +31,30 @@ def assess(memory: GameMemory) -> Assessment:
     return Assessment(talk, status, trusted, suspicion_scores(memory, talk, status, trusted))
 
 
+def seer_is_dead(memory: GameMemory) -> bool:
+    """Every seer in the game is dead and their role was revealed (a game has config.SEERS of them)."""
+    return sum(1 for d in memory.deaths.values() if d.role == SEER) >= max(config.SEERS, 1)
+
+
+def exposed_claimants(memory: GameMemory, talk: TableTalk) -> set[int]:
+    """Living players who claim to be the seer after the real seer died: a revealed role cannot be a lie, so
+    these players are lying, and only a wolf has a reason to."""
+    if not seer_is_dead(memory):
+        return set()
+    return {s for s in talk.claims if s != memory.my_seat and s in memory.alive and memory.role != SEER}
+
+
 def claim_statuses(memory: GameMemory, talk: TableTalk) -> dict[int, str]:
     status: dict[int, str] = {}
+    exposed = exposed_claimants(memory, talk)
     for seat, claim in talk.claims.items():
         if seat == memory.my_seat:
             continue
         revealed = memory.deaths.get(seat)
         if revealed is not None:
             status[seat] = CONFIRMED if revealed.role == SEER else FALSE
+        elif seat in exposed:
+            status[seat] = FALSE  # the seer is already dead and revealed, so this is a lie
         elif memory.role == SEER and config.SEERS <= 1:
             status[seat] = FALSE  # we are the only seer, so this claim is a lie
         elif memory.role == WOLF and seat in memory.allies:
@@ -63,6 +79,9 @@ def trusted_results(memory: GameMemory, talk: TableTalk, status: dict[int, str])
     for seat, st in status.items():
         if st in (CONFIRMED, CREDIBLE):
             trusted.update(talk.claims[seat].results)
+    if memory.role != WOLF:
+        for seat in exposed_claimants(memory, talk):
+            trusted[seat] = WOLF  # claiming to be a seer who is already dead: certainly a wolf
     trusted.update(memory.seer_results)  # our own checks override anything said
     trusted.pop(memory.my_seat, None)
     return trusted
