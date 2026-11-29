@@ -53,6 +53,8 @@ class Speech:
     used: str | None = None  # what that accusation rested on: "fact" or "callout"
     followed: bool = False  # we have sent the second piece of evidence
     switched: int = 0  # times we told the table our vote changed
+    abstained: bool = False  # our opening message told the table we would abstain
+    rebutted: bool = False  # we have answered someone who pushed back on abstaining
 
     def new_day(self, day: int | None) -> None:
         if day != self.day:
@@ -89,6 +91,11 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         if follow is not None:
             speech.followed = True
             return follow
+    if speech.abstained and not speech.rebutted and memory.role != WOLF:
+        rebuttal = _abstain_rebuttal(memory, a, speech)
+        if rebuttal is not None:
+            speech.rebutted = True
+            return rebuttal
     if memory.role == SEER and speech.public_sent == 1 and not speech.claimed and seer_should_claim(memory, a):
         return _claim_draft(memory)  # something changed since our first message (an accusation, a rival claim)
     if speech.public_sent == 1 and not speech.replied and _accused_since(memory, a, speech):
@@ -111,6 +118,8 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
             speech.claimed = True
         if draft.kind == "switch":
             speech.switched += 1
+        if draft.kind == "abstain":
+            speech.abstained = True
         if draft.kind in ("fact", "callout") and speech.accused is None:
             speech.accused, speech.used = draft.target, draft.kind
         if speech.first_seq is None:
@@ -150,7 +159,8 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
             # Never ask the seer to reveal here: we may be the seer, and a villager's ask only helps the wolves.
             return Draft(
                 "No votes or deaths yet, so nobody has real evidence, and silence is not evidence. "
-                "I'll abstain today rather than vote on a guess. I suggest everyone does the same."
+                "I'll abstain today rather than vote on a guess. I suggest everyone does the same.",
+                kind="abstain",
             )
         return Draft(
             "No votes or deaths to go on yet. Seer, if you found a wolf, name it now. "
@@ -466,6 +476,39 @@ def _reason(memory: GameMemory, a: Assessment, target: int, distinguishing: bool
         if voted is not None and wolves:
             return f"On day {vote.day} they voted with {p(wolves[0])}, a revealed wolf."
     return None
+
+
+_PUSHBACK = re.compile(
+    r"abstain\w*[^.!?;]{0,40}(?:suspicious|helps?|lets?|wolf|wolves|bad|wrong)|"
+    r"(?:stay\w*|remain\w*|keep\w*)\s+silent|"
+    r"(?:should|must|need to|have to|got to)\s+(?:still\s+|actually\s+)?vote|"
+    r"let'?s\s+(?:all\s+)?vote|"
+    r"(?:no vote|not voting|skip(?:ping)? the vote)",
+    re.IGNORECASE,
+)
+_DIRECT_PUSHBACK = re.compile(r"abstain|silen", re.IGNORECASE)
+
+
+def _abstain_rebuttal(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    """Day 1: someone argues against abstaining. Answer the first such player we have no clean read on."""
+    if speech.first_seq is None:
+        return None
+    cleared = set(cleared_seats(memory, a.talk, a.claim_status))
+    found: list[tuple[int, bool]] = []
+    for msg in memory.messages[speech.first_seq:]:
+        if msg.day != memory.day or msg.recipients or msg.sender == memory.my_seat:
+            continue
+        if msg.sender in cleared or memory.known_role(msg.sender) is not None:
+            continue  # a villager we have checked is not a wolf; do not call them one
+        if _PUSHBACK.search(msg.content):
+            found.append((msg.sender, bool(_DIRECT_PUSHBACK.search(msg.content))))
+    if not found:
+        return None
+    seat = next((s for s, direct in found if direct), found[0][0])
+    return Draft(
+        f"{memory.label(seat)}, if we vote wrong on a villager, then it's just helped the wolves eliminate another villager. "
+        "Your logic is faulty and I think what you're saying suggests you're a wolf."
+    )
 
 
 def _accused_since(memory: GameMemory, a: Assessment, speech: Speech) -> bool:

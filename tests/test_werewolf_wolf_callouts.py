@@ -1,5 +1,6 @@
 """Wolves from day 2: ally note first, then a real fact > word-versus-vote callout > copy the leading accusation."""
 
+from agent.werewolf.memory import ChatRecord
 from agent.werewolf.callouts import stated_votes, vote_mismatches
 from agent.werewolf.messages import Speech, leak_check, plan_message, record_sent
 from agent.werewolf.scoring import assess
@@ -157,3 +158,29 @@ def test_wolf_announces_a_changed_vote_when_target_claims_seer():
     assert d is not None and d.kind == "switch" and d.target != 5
     record_sent(m, speech, d)
     assert plan_message(m, assess(m), speech) is None or plan_message(m, assess(m), speech).kind != "switch"
+
+
+def test_abstaining_villager_rebuts_someone_who_pushes_back_on_day_one():
+    from agent.werewolf.messages import Draft, record_sent
+    m = memory(day=1)
+    speech = Speech()
+    speech.new_day(m.day)
+    record_sent(m, speech, Draft("I'll abstain today.", kind="abstain"))
+    m.messages.append(ChatRecord(50, 1, 2, [], "Staying silent just helps the wolves; let's vote Player0."))
+    d = plan_message(m, assess(m), speech)
+    assert d is not None and d.text.startswith("Player2, if we vote wrong on a villager")
+    record_sent(m, speech, d)
+    again = plan_message(m, assess(m), speech)
+    assert again is None or "if we vote wrong" not in again.text
+
+
+def test_rebuttal_skips_a_player_we_checked_as_villager():
+    from agent.werewolf.messages import Draft, record_sent
+    m = memory(day=1)
+    m.seer_results[4] = "villager"
+    speech = Speech()
+    speech.new_day(m.day)
+    record_sent(m, speech, Draft("I'll abstain today.", kind="abstain"))
+    m.messages.extend([ChatRecord(50, 1, 4, [], "We should still vote and eliminate someone."), ChatRecord(51, 1, 2, [], "Abstaining just helps the wolves.")])
+    d = plan_message(m, assess(m), speech)
+    assert d is not None and d.text.startswith("Player2,")
