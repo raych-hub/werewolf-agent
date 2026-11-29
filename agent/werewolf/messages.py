@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from . import config
 from .callouts import vote_mismatches
 from .memory import SEER, VILLAGER, WOLF, GameMemory
-from .policies import bus_target, seer_should_claim, wolf_final_vote, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
+from .policies import bus_target, claimants_naming_us, seer_should_claim, wolf_final_vote, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats, exposed_claimants
 
 
@@ -60,6 +60,7 @@ class Speech:
     exposed: set[int] = field(default_factory=set)  # claimants we called out for claiming a dead seer's role
     rebutted: bool = False  # we have answered someone who pushed back on abstaining
     listened: bool = False  # we have sent today's "still here" line to keep our turn open
+    countered: bool = False  # (wolves) we have answered a seer claim that names us
 
     def new_day(self, day: int | None) -> None:
         if day != self.day:
@@ -68,14 +69,18 @@ class Speech:
 
 def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
     speech.new_day(memory.day)
-    if speech.ended:
-        return None
+    if speech.ended or speech.public_sent + len(speech.told_allies) >= config.PLATFORM_MAX_CHATS:
+        return None  # a sixth chat in one window is refused
     if memory.role == WOLF and speech.public_sent >= 1:
         switch = _switch_message(memory, a, speech)
         if switch is not None:
             return switch
     if speech.public_sent >= config.MAX_PUBLIC_MESSAGES:
         return _ally_message(memory, a, speech) if memory.role == WOLF else None
+    if memory.role == WOLF and config.WOLF_COUNTER_SEER_CLAIM and not speech.countered:
+        counter = _counter_seer_claim(memory, a, speech)
+        if counter is not None:
+            return counter
     if memory.role != WOLF:
         expose = _expose_message(memory, a, speech)
         if expose is not None:
@@ -93,7 +98,7 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         return _wolf_public(memory, a)
     if speech.public_sent == 0:
         first = _first_message(memory, a)
-        if config.SPEAK_SECOND and memory.role != WOLF and first.to is None and not _others_spoke_today(memory):
+        if config.SPEAK_SECOND and first.to is None and not _others_spoke_today(memory):
             first = replace(first, pause=config.SPEAK_SECOND_PAUSE)  # let the table open the day
         return first
     if memory.role == WOLF:
@@ -127,6 +132,33 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         speech.listened = True
         return _listening_line(memory, speech)
     return None
+
+
+def _counter_seer_claim(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    """A seer claim names us as a wolf. Medium tables already doubt a day-1 claim ("unfounded", "without proof"), so
+    say what they suspect and vote the claimant; a plain "I vote on facts" answer got us voted out."""
+    claimants = claimants_naming_us(memory, a)
+    if not claimants:
+        return None
+    speech.countered = True
+    speech.replied = True  # this is our answer to the accusation
+    p = memory.label
+    c = claimants[0]
+    if not config.WOLF_COUNTER_VOTES_CLAIMANT:
+        return Draft(
+            f"{p(c)}'s seer claim is unproven. A wolf would fake a seer claim to get a villager voted out. "
+            "Don't vote on a claim nobody can check.",
+            kind="counter",
+        )
+    if len(claimants) >= 2:
+        return Draft(f"Two players now claim seer to name me. Both can't be true. {p(c)} claimed first with no proof. I'm voting {p(c)}.", target=c, kind="counter")
+    if a.claim_status.get(c) == CONTESTED:
+        return Draft(f"Two seer claims means one is a wolf. {p(c)} names me with no proof. I'm voting {p(c)}.", target=c, kind="counter")
+    return Draft(
+        f"{p(c)}'s seer claim is unproven. A wolf would fake a seer claim to get a villager voted out. I'm voting {p(c)}.",
+        target=c,
+        kind="counter",
+    )
 
 
 def _others_spoke_today(memory: GameMemory) -> bool:
@@ -210,13 +242,9 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
                 "I'll abstain today rather than vote on a guess. I suggest everyone does the same.",
                 kind="abstain",
             )
-        if memory.role != WOLF:
-            # We vote today (ABSTAIN_ON_DAY1 off), so say so, and never ask the seer to reveal: we may be the seer.
-            return Draft("No votes or deaths yet, so I'll back the first suspect someone gives a real reason for. I'm voting today. Who has a reason?")
-        return Draft(
-            "No votes or deaths to go on yet. Seer, if you found a wolf, name it now. "
-            "Otherwise I'll back the first suspect someone gives a real reason for."
-        )
+        # We vote today (ABSTAIN_ON_DAY1 off), so say so. Never ask the seer to reveal: a villager may be the seer,
+        # and a wolf asking got named by the real seer at once (practice, Nov 28-29). Wolves say the same as villagers.
+        return Draft("No votes or deaths yet, so I'll back the first suspect someone gives a real reason for. I'm voting today. Who has a reason?")
     if should_abstain(memory, a):
         return Draft("I have no real evidence on anyone yet, so I won't guess. Give me a vote or a death to go on, or I'll abstain.")
     target = _public_target(memory, a)

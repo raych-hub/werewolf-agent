@@ -89,13 +89,24 @@ DAY1_TALK_IS_NOT_EVIDENCE = True
 # abstaining with no evidence on later days is unchanged (ABSTAIN_NO_EVIDENCE).
 ABSTAIN_ON_DAY1 = False
 
-# Speak second (villager and seer). Our rules answer in milliseconds, so in every practice game we opened the
+# Speak second (every role; for wolves it applies to the day-1 opening line, since from day 2 they have their own
+# timing). Our rules answer in milliseconds, so in every practice game we opened the
 # day's discussion, and our opening line read as someone steering the table ("they keep directing the
 # conversation"); against Strong agents we were often the night-1 kill. With this on, when nobody else has spoken
 # yet, we wait SPEAK_SECOND_PAUSE seconds before our opening line, so the reference agents post first. The
 # platform refuses a chat once we have ended our turn, so waiting means pausing inside our own turn.
 SPEAK_SECOND = True
 SPEAK_SECOND_PAUSE = 4.0
+# A wolf named by a seer claim answers it at once: the claim is unproven, a wolf would fake one, and we vote the
+# claimant (the one exception to WOLF_NEVER_VOTE_CLAIMANT). In practice (Nov 29) the seer named us on day 1, we
+# answered "I vote on facts, not on who talks most", and were voted out on day 2, while three Medium agents had
+# already called the claim unfounded.
+WOLF_COUNTER_SEER_CLAIM = True
+# Whether that answer also votes the claimant. Voting the seer is the tell WOLF_NEVER_VOTE_CLAIMANT avoids; with
+# this off we dispute the claim, ask the table not to vote on it, and vote with the table as usual.
+# OFF: in the simulator voting the claimant cost wolves about 0.10 points per wolf seat against starter bots
+# (2000 games x 2 seeds), disputing without the vote about 0.07, and both were neutral against the default mix.
+WOLF_COUNTER_VOTES_CLAIMANT = False
 # Keep listening (every role). Before this, once we had nothing new to say we ended our turn after one message,
 # so we never saw or answered later accusations: Medium agents accused us six times in one day for being
 # "silent" and we said nothing. With this on, instead of ending our turn we pause LISTEN_PAUSE seconds and post
@@ -104,6 +115,8 @@ KEEP_LISTENING = True
 LISTEN_PAUSE = 8.0
 # Public messages a day at most (opening line, the listening line, one answer); the platform allows 5.
 MAX_PUBLIC_MESSAGES = 3
+# The platform's own limit on chats per agent per window, public and private together.
+PLATFORM_MAX_CHATS = 5
 # Never pause into the end of the window: a chat after it closes is refused.
 PAUSE_MARGIN_SECONDS = 15.0
 

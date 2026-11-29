@@ -40,9 +40,12 @@ def test_no_wait_once_someone_else_has_spoken():
     assert plan_message(m, assess(m), Speech()).pause == 0
 
 
-def test_wolves_keep_their_own_timing():
+def test_wolves_also_wait_on_day_one_and_never_ask_the_seer_to_reveal():
     m = memory(role="wolf", allies={4}, day=1)
-    assert plan_message(m, assess(m), Speech()).pause == 0
+    draft = plan_message(m, assess(m), Speech())
+    assert draft.pause == config.SPEAK_SECOND_PAUSE and "Seer" not in draft.text
+    villager = memory(day=1)
+    assert draft.text == plan_message(villager, assess(villager), Speech()).text  # a wolf sounds like a villager
 
 
 def test_speak_second_off_restores_the_instant_opening(monkeypatch):
@@ -128,3 +131,78 @@ def test_no_pause_and_no_listening_line_near_the_end_of_the_window(monkeypatch):
     from altruagent import TERMINATE_MESSAGING
 
     assert agent.choose_message(state, context(state)) is TERMINATE_MESSAGING  # no time to wait and be heard
+
+
+# ------------------------------------------------- a wolf named by a seer claim
+
+
+def _named_by_seer(**kw):
+    """Game 5c710d1f (Medium, day 1): the real seer, Player3, names us (Player5) right after our opening line."""
+    return memory(role="wolf", me=5, n=7, allies={6}, day=1, messages=[
+        say(5, "No votes or deaths yet, so I'll back the first suspect someone gives a real reason for.", day=1),
+        say(3, "I investigated Player5 and found they are a wolf.", day=1),
+    ], **kw)
+
+
+def test_wolf_named_by_a_seer_claim_disputes_it_without_voting_the_claimant():
+    m = _named_by_seer()
+    speech = Speech()
+    speech.new_day(1)
+    speech.public_sent, speech.first_seq = 1, 1
+    a = assess(m)
+    draft = plan_message(m, a, speech)
+    assert draft.kind == "counter" and draft.target is None and leak_check(m, a, draft) is None
+    assert draft.text.startswith("Player3's seer claim is unproven.") and "voting" not in draft.text
+    assert len(draft.text.split()) <= config.OUR_MAX_WORDS
+
+
+def test_wolf_named_by_a_seer_claim_calls_it_unproven_and_votes_the_claimant(monkeypatch):
+    from agent.werewolf import policies
+
+    monkeypatch.setattr(config, "WOLF_COUNTER_VOTES_CLAIMANT", True)
+    from tests.test_werewolf_strategy import seat_of, votes_for
+
+    m = _named_by_seer()
+    speech = Speech()
+    speech.new_day(1)
+    speech.public_sent, speech.first_seq = 1, 1
+    a = assess(m)
+    draft = plan_message(m, a, speech)
+    assert draft.kind == "counter" and draft.target == 3 and leak_check(m, a, draft) is None
+    assert draft.text.startswith("Player3's seer claim is unproven.") and len(draft.text.split()) <= config.OUR_MAX_WORDS
+    record_sent(m, speech, draft)
+    assert seat_of(policies.choose_vote(m, votes_for([0, 1, 2, 3, 4]), said=speech.public_target)) == 3  # word = vote
+    m.messages.append(ChatRecord(60, 1, 3, [], "I am the Seer: I investigated Player5 and they are a wolf."))
+    later = plan_message(m, assess(m), speech)
+    assert later is None or later.to == 6 or later.kind == "listen"  # the ally note, never a second defence
+    if later is not None and later.to == 6:
+        assert later.text == "Kill Player3 tonight."  # and the claimant is the night's kill
+
+
+def test_the_counter_comes_first_even_before_our_opening_line():
+    m = _named_by_seer()
+    m.messages = m.messages[1:]  # the seer spoke before we did
+    draft = plan_message(m, assess(m), Speech())
+    assert draft.kind == "counter" and draft.pause == 0
+
+
+def test_a_claim_that_clears_us_or_names_someone_else_gets_no_counter():
+    m = memory(role="wolf", me=5, n=7, allies={6}, day=1, messages=[say(3, "I investigated Player2 and found they are a wolf.", day=1)])
+    assert plan_message(m, assess(m), Speech()).kind != "counter"
+
+
+def test_counter_off_keeps_the_old_answer(monkeypatch):
+    monkeypatch.setattr(config, "WOLF_COUNTER_SEER_CLAIM", False)
+    m = _named_by_seer()
+    speech = Speech()
+    speech.new_day(1)
+    speech.public_sent, speech.first_seq = 1, 1
+    assert plan_message(m, assess(m), speech).kind != "counter"
+
+
+def test_never_more_than_the_platform_allows_in_one_window():
+    m = memory(role="wolf", allies={4, 9}, dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1}, 1)])
+    speech = Speech()
+    speech.new_day(m.day)
+    speech.public_sent, speech.told_allies = 3, {4, 9}
+    assert plan_message(m, assess(m), speech) is None

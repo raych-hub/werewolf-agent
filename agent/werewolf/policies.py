@@ -79,9 +79,20 @@ def wolf_final_vote(memory: GameMemory, a: Assessment, seats: list[int], said: i
     if bus is not None:
         return bus  # the table is nearly unanimous on our ally: vote with it
     said_is_claimant = config.WOLF_NEVER_VOTE_CLAIMANT and said in a.talk.claims and len(seats) > 1
+    if config.WOLF_COUNTER_VOTES_CLAIMANT and said in claimants_naming_us(memory, a):
+        said_is_claimant = False  # they named us: we said we'd vote them, and staying quiet on them looks worse
     if said in seats and said not in memory.allies and not said_is_claimant:
         return said
     return wolf_vote_target(memory, a, seats)
+
+
+def claimants_naming_us(memory: GameMemory, a: Assessment) -> list[int]:
+    """Living seer claimants (never an ally) whose claim says we are a wolf, first claim first."""
+    return [
+        seat
+        for seat, claim in sorted(a.talk.claims.items(), key=lambda kv: (kv[1].first_day or 0, kv[0]))
+        if seat != memory.my_seat and seat in memory.alive and seat not in memory.allies and claim.results.get(memory.my_seat) == WOLF
+    ]
 
 
 def bus_target(memory: GameMemory, seats: list[int]) -> int | None:
