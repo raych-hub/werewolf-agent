@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from . import config
 from .callouts import vote_mismatches
 from .memory import SEER, VILLAGER, WOLF, GameMemory
-from .policies import seer_should_claim, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
+from .policies import bus_target, seer_should_claim, wolf_final_vote, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats
 
 
@@ -33,6 +33,7 @@ class Draft:
     to: int | None = None  # None = everyone
     claim: bool = False  # this message is our deliberate seer claim
     target: int | None = None  # the seat this message asks the table to vote for
+    kind: str | None = None  # "fact" | "callout" | "copy": what a wolf's accusation rests on
 
 
 @dataclass
@@ -48,6 +49,10 @@ class Speech:
     public_target: int | None = None  # who we told the table we are voting for
     ended: bool = False  # we ended our turn; a chat after that is refused
     claimed: bool = False  # our seer claim has gone out today
+    accused: int | None = None  # the seat our first public accusation named (wolves)
+    used: str | None = None  # what that accusation rested on: "fact" or "callout"
+    followed: bool = False  # we have sent the second piece of evidence
+    switched: int = 0  # times we told the table our vote changed
 
     def new_day(self, day: int | None) -> None:
         if day != self.day:
@@ -58,6 +63,10 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
     speech.new_day(memory.day)
     if speech.ended:
         return None
+    if memory.role == WOLF and speech.public_sent >= 1:
+        switch = _switch_message(memory, a, speech)
+        if switch is not None:
+            return switch
     if speech.public_sent == 0 and _wolf_opens_late(memory):
         # From day 2 a wolf tells the ally the kill plan first. The runner then waits for the next message,
         # so our public message comes after the table has started talking, not before.
@@ -75,11 +84,16 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         private = _ally_message(memory, a, speech)
         if private is not None:
             return private
+    if memory.role == WOLF and speech.public_sent == 1 and not speech.followed:
+        follow = _wolf_followup(memory, a, speech)
+        if follow is not None:
+            speech.followed = True
+            return follow
     if memory.role == SEER and speech.public_sent == 1 and not speech.claimed and seer_should_claim(memory, a):
         return _claim_draft(memory)  # something changed since our first message (an accusation, a rival claim)
     if speech.public_sent == 1 and not speech.replied and _accused_since(memory, a, speech):
         speech.replied = True
-        return _defense(memory, a)
+        return _defense(memory, a, speech)
     if speech.public_sent == 1 and not speech.replied:
         defence = _defend_cleared(memory, a)
         if defence is not None:
@@ -95,6 +109,10 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
             speech.public_target = draft.target
         if draft.claim:
             speech.claimed = True
+        if draft.kind == "switch":
+            speech.switched += 1
+        if draft.kind in ("fact", "callout") and speech.accused is None:
+            speech.accused, speech.used = draft.target, draft.kind
         if speech.first_seq is None:
             speech.first_seq = len(memory.messages)
     else:
@@ -179,17 +197,15 @@ def _wolf_opens_late(memory: GameMemory) -> bool:
 
 
 def _wolf_strong(memory: GameMemory, a: Assessment) -> Draft | None:
-    """A wolf's reasons worth speaking first for: a real fact, else a word-versus-vote callout."""
+    """A wolf's reasons worth speaking first for: a word-versus-vote callout, else a real fact."""
     p = memory.label
     off_limits = {memory.my_seat} | set(memory.allies)
     seats = [s for s in memory.alive if s not in off_limits]
+    if config.WOLF_NEVER_VOTE_CLAIMANT:
+        seats = [s for s in seats if s not in a.talk.claims] or seats
     if not seats:
         return None
     steps = config.WOLF_CALLOUT_STEPS
-    for target in wolf_ranked_targets(memory, a, seats) if "fact" in steps else []:
-        reason = _reason(memory, a, target, distinguishing=True)
-        if reason:
-            return Draft(f"I'm voting {p(target)}. {reason} Who backs this?", target=target)
     heat = a.talk.heat_today
     callouts = [
         m
@@ -204,6 +220,50 @@ def _wolf_strong(memory: GameMemory, a: Assessment) -> Draft | None:
             f"{p(pick.seat)} said on day {pick.day} they'd vote {p(pick.said)} and voted {p(pick.voted)}. "
             "That pattern looks like manipulation.",
             target=pick.seat,
+            kind="callout",
+        )
+    for target in wolf_ranked_targets(memory, a, seats) if "fact" in steps else []:
+        reason = _reason(memory, a, target, distinguishing=True)
+        if reason:
+            return Draft(f"I'm voting {p(target)}. {reason} Who backs this?", target=target, kind="fact")
+    return None
+
+
+_DEFENDING = re.compile(r"\b(?:not a wolf|i'm not|i am not|innocent|my vote|deflect|unfair|no evidence|why would i|i voted|accus)\w*", re.IGNORECASE)
+
+
+def _defended_since(memory: GameMemory, speech: Speech, seat: int) -> bool:
+    """Has ``seat`` answered since our first public message (it names us or sounds like a defence)?"""
+    if speech.first_seq is None:
+        return False
+    me = re.compile(rf"\bPlayer{memory.my_seat}\b")
+    for msg in memory.messages[speech.first_seq:]:
+        if msg.day == memory.day and not msg.recipients and msg.sender == seat and (me.search(msg.content) or _DEFENDING.search(msg.content)):
+            return True
+    return False
+
+
+def _wolf_followup(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    """The accused answered: send the OTHER piece of evidence against them, as a second message."""
+    target = speech.accused
+    if memory.role != WOLF or target is None or speech.followed or speech.used not in ("fact", "callout"):
+        return None
+    if target not in memory.alive or not _defended_since(memory, speech, target):
+        return None
+    p = memory.label
+    if speech.used == "callout":
+        reason = _reason(memory, a, target, distinguishing=True)
+        if reason:
+            return Draft(f"{p(target)}'s defence does not change the record. {reason}", target=target, kind="fact")
+        return None
+    mismatches = [m for m in vote_mismatches(memory) if m.seat == target and m.share <= config.MISMATCH_MAX_SHARE and not ({m.said, m.voted} & set(memory.allies))]
+    if mismatches:
+        pick = max(mismatches, key=lambda m: m.day)
+        return Draft(
+            f"{p(target)} also said on day {pick.day} they'd vote {p(pick.said)} and voted {p(pick.voted)}. "
+            "That pattern looks like manipulation.",
+            target=target,
+            kind="callout",
         )
     return None
 
@@ -221,6 +281,8 @@ def _wolf_public(memory: GameMemory, a: Assessment) -> Draft:
         return _opening_draft(memory, a)
     steps = config.WOLF_CALLOUT_STEPS
     heat = a.talk.heat_today
+    if config.WOLF_NEVER_VOTE_CLAIMANT:
+        seats = [s for s in seats if s not in a.talk.claims] or seats
     leaders = [s for s in seats if heat.get(s, 0) >= config.SEER_CLEARED_ACCUSED_HEAT] if "copy" in steps else []
     if leaders:
         leader = max(leaders, key=lambda s: (heat[s], memory.tiebreak(s, shared=True)))
@@ -258,19 +320,84 @@ def _defend_cleared(memory: GameMemory, a: Assessment) -> Draft | None:
     return None
 
 
-def _defense(memory: GameMemory, a: Assessment) -> Draft:
+def _accuser_of_us(memory: GameMemory, speech: Speech | None) -> int | None:
+    """The first player who accused us in public since our first message."""
+    if speech is None or speech.first_seq is None:
+        return None
+    me = re.compile(rf"\bPlayer{memory.my_seat}\b")
+    for msg in memory.messages[speech.first_seq:]:
+        if msg.day == memory.day and not msg.recipients and msg.sender != memory.my_seat:
+            if me.search(msg.content) and _ACCUSING.search(msg.content):
+                return msg.sender
+    return None
+
+
+def _counter_evidence(memory: GameMemory, a: Assessment, accuser: int) -> Draft | None:
+    """Defence 1: the accuser's own record. A word-versus-vote mismatch first, else a fact that sets them apart."""
     p = memory.label
-    for seat, claim in sorted(a.talk.claims.items()):
-        if claim.results.get(memory.my_seat) == "villager" and a.claim_status.get(seat) in (CONFIRMED, CREDIBLE):
-            if a.claim_status[seat] == CONFIRMED:
-                return Draft(f"{p(seat)} was the seer, and their check cleared me: villager. Look at their other results too.")
-            return Draft(f"{p(seat)} says they are the seer and checked me: villager. Ask them, and watch who attacks me.")
+    found = [
+        m
+        for m in vote_mismatches(memory)
+        if m.seat == accuser and m.share <= config.MISMATCH_MAX_SHARE and not ({m.said, m.voted} & set(memory.allies))
+    ]
+    if found:
+        pick = max(found, key=lambda m: m.day)
+        return Draft(
+            f"{p(accuser)} accuses me, but on day {pick.day} they said they'd vote {p(pick.said)} and voted "
+            f"{p(pick.voted)}, which suggests manipulation and is a wolf tactic."
+        )
+    reason = _reason(memory, a, accuser, distinguishing=True)
+    if reason:
+        return Draft(f"{p(accuser)} accuses me, but {reason[0].lower() + reason[1:]} That suggests manipulation and is a wolf tactic.")
+    return None
+
+
+def _defense(memory: GameMemory, a: Assessment, speech: Speech | None = None) -> Draft | None:
+    """Our answer to an accusation, best first. Villagers lead with a seer who cleared them; everyone then
+    turns to the accuser's own record, then to the timing of the accusation, then to a vote that hit a revealed
+    wolf, and last to the plain vote record, which is quoted only when every vote on it stands up."""
+    p = memory.label
+    if memory.role != WOLF:
+        for seat, claim in sorted(a.talk.claims.items()):
+            if claim.results.get(memory.my_seat) == "villager" and a.claim_status.get(seat) in (CONFIRMED, CREDIBLE):
+                if a.claim_status[seat] == CONFIRMED:
+                    return Draft(f"{p(seat)} was the seer, and their check cleared me: villager. Look at their other results too.")
+                return Draft(f"{p(seat)} says they are the seer and checked me: villager. Ask them, and watch who attacks me.")
+    accuser = _accuser_of_us(memory, speech)
+    if accuser is not None:
+        counter = _counter_evidence(memory, a, accuser)
+        if counter is not None:
+            return counter
+        if speech is not None and speech.public_target == accuser:
+            return Draft(f"{p(accuser)} accused me right after I named them, a classic wolf deflection.")
+    revealed = {s: d.role for s, d in memory.deaths.items()}
     mine = [(v.day, v.votes.get(memory.my_seat)) for v in sorted(memory.votes, key=lambda v: v.day)]
-    mine = [(d, t) for d, t in mine if t is not None][-3:]
-    if not mine:
-        return Draft("No votes have been cast yet, so there is nothing against me but words. Name a vote or a death.")
-    record = ", ".join(f"day {d} {p(t)}" for d, t in mine)
-    return Draft(f"Check my votes: {record}. Judge me on those, not on who is loudest.")
+    mine = [(d, t) for d, t in mine if t is not None]
+    for day, target in reversed(mine):
+        if revealed.get(target) == WOLF:
+            return Draft(f"I voted {p(target)} on day {day}, and they were a wolf.")
+    recent = mine[-3:]
+    if recent and all(revealed.get(t) in (None, WOLF) for _, t in recent):
+        record = ", ".join(f"day {d} {p(t)}" for d, t in recent)
+        return Draft(f"Check my votes: {record}. Judge me on those, not on who is loudest.")
+    return None  # no defence we can stand behind: say nothing rather than quote a bad record
+
+
+def _switch_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    """Our vote will differ from the seat we named (a bus, or our target claimed seer): say so before the vote, so we
+    never become the word-versus-vote mismatch we call out in others."""
+    if speech.public_target is None or speech.switched >= 2:
+        return None
+    seats = sorted(memory.alive - {memory.my_seat})
+    if len(seats) < 2:
+        return None
+    final = wolf_final_vote(memory, a, seats, speech.public_target)
+    if final == speech.public_target:
+        return None
+    p = memory.label
+    if bus_target(memory, seats) == final:
+        return Draft(f"I'm voting {p(final)} with the table; the case against them is clear.", target=final, kind="switch")
+    return Draft(f"New information, so I'm voting {p(final)} instead.", target=final, kind="switch")
 
 
 def _ally_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:

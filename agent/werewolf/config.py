@@ -85,6 +85,13 @@ PROTECT_LONE_SEER_CLAIMANT = True
 # Wolves, day 2 and later: the public message is a real fact first, then a word-versus-vote mismatch (skipped
 # when more than MISMATCH_MAX_SHARE of that day's voters did it), then the accusation the table already leads.
 WOLF_CALLOUTS = True
+# A wolf never votes (or publicly accuses) a seer claimant: it kills them at night instead. Voting the seer off
+# in front of the table is the tell the village remembers ("the only one who voted for the seer").
+WOLF_NEVER_VOTE_CLAIMANT = True
+# Bus the ally: when at least WOLF_BUS_SHARE of the living non-wolves publicly accuse a fellow wolf today, that
+# wolf is going out anyway, so we vote with the village (and say so) instead of standing with them.
+WOLF_BUS_ALLY = True
+WOLF_BUS_SHARE = 0.70
 MISMATCH_MAX_SHARE = 0.40
 # From day 2 a wolf sends the ally note first and speaks publicly after. OFF by default: in the simulator the
 # later public message cost wolves about 0.47 points per wolf seat (identical games, 3000 seat-games per arm),

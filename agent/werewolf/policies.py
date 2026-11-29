@@ -17,9 +17,12 @@
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Any
 
 from . import config
+from .listening import _SUSPECT, _VOTE_FOR, _norm
 from .memory import SEER, WOLF, GameMemory, abstain_action, target_seat
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, Assessment, assess, kill_scores
 
@@ -63,13 +66,45 @@ def choose_vote(memory: GameMemory, legal_actions: list, assessment: Assessment 
         if abstain is not None:
             return abstain
     if memory.role == WOLF:
-        if said in options and said not in memory.allies:
-            return options[said]
-        return options[wolf_vote_target(memory, a, list(options))]
+        return options[wolf_final_vote(memory, a, list(options), said)]
     target = village_vote_target(memory, a, list(options))
     if said in options and a.trusted.get(target) != WOLF and memory.known_role(target) != WOLF:
         return options[said]
     return options[target]
+
+
+def wolf_final_vote(memory: GameMemory, a: Assessment, seats: list[int], said: int | None) -> int:
+    """The seat a wolf votes for. Messages use this too, so we can announce a change before the vote differs from our words."""
+    bus = bus_target(memory, seats)
+    if bus is not None:
+        return bus  # the table is nearly unanimous on our ally: vote with it
+    said_is_claimant = config.WOLF_NEVER_VOTE_CLAIMANT and said in a.talk.claims and len(seats) > 1
+    if said in seats and said not in memory.allies and not said_is_claimant:
+        return said
+    return wolf_vote_target(memory, a, seats)
+
+
+def bus_target(memory: GameMemory, seats: list[int]) -> int | None:
+    """A living fellow wolf that at least WOLF_BUS_SHARE of the living non-wolves publicly accuse today, or None."""
+    if not config.WOLF_BUS_ALLY or memory.role != WOLF:
+        return None
+    others = {s for s in memory.alive if s != memory.my_seat and s not in memory.allies}
+    if not others:
+        return None
+    need = max(2, math.ceil(config.WOLF_BUS_SHARE * len(others)))
+    best: tuple[int, int] | None = None
+    for ally in sorted(s for s in memory.allies if s in memory.alive and s in seats):
+        named = re.compile(rf"\bPlayer{ally}\b")
+        accusers = set()
+        for msg in memory.messages:
+            if msg.day != memory.day or msg.recipients or msg.sender not in others:
+                continue
+            text = _norm(msg.content)
+            if named.search(text) and (_SUSPECT.search(text) or _VOTE_FOR.search(text)):
+                accusers.add(msg.sender)
+        if len(accusers) >= need and (best is None or len(accusers) > best[0]):
+            best = (len(accusers), ally)
+    return best[1] if best else None
 
 
 def _vote_candidates(a: Assessment, seats: list[int]) -> list[int]:
@@ -132,6 +167,8 @@ def wolf_ranked_targets(memory: GameMemory, a: Assessment, seats: list[int]) -> 
     (judged as a villager would on a tie), or the biggest threat when the
     table points at nobody yet."""
     candidates = [s for s in seats if s not in memory.allies] or seats
+    if config.WOLF_NEVER_VOTE_CLAIMANT:
+        candidates = [s for s in candidates if s not in a.talk.claims] or candidates
     heat = a.talk.heat_today
     if any(heat.get(s, 0) > 0 for s in candidates):
         return sorted(candidates, key=lambda s: (heat.get(s, 0), a.suspicion.get(s, 0), memory.tiebreak(s, shared=True)), reverse=True)

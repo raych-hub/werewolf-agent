@@ -53,14 +53,56 @@ def test_wolf_skips_the_callout_when_more_than_forty_percent_did_it():
     assert "manipulation" not in _public(m).text
 
 
-def test_a_real_fact_beats_the_callout_and_a_vote_that_fits_the_whole_table_is_not_a_fact():
-    # Player6 voted a revealed villager alone: a real, distinguishing fact.
+def test_a_mismatch_beats_a_real_fact_and_a_vote_that_fits_the_whole_table_is_not_a_fact():
+    # Player1 broke their word AND Player6 voted a revealed villager alone: the mismatch goes first.
     msgs = [say(1, "I'll vote Player3.", day=1)]
-    m = _wolf([(1, {1: 0, 2: 3, 5: 3, 6: 8, 7: 3}, 3)], msgs, dead={8: ("villager", "night_kill", 1)})
-    assert "voted for Player8" in _public(m).text
+    both = _wolf([(1, {1: 0, 2: 3, 5: 3, 6: 8, 7: 3}, 3)], msgs, dead={8: ("villager", "night_kill", 1)})
+    assert "Player1 said on day 1" in _public(both).text
+    # Only the fact: it is used.
+    fact_only = _wolf([(1, {1: 3, 2: 3, 5: 3, 6: 8, 7: 3}, 3)], [], dead={8: ("villager", "night_kill", 1)})
+    assert "voted for Player8" in _public(fact_only).text
     # Everyone but us voted the seer: that is not a point against anyone.
     shared = _wolf([(1, {1: 0, 2: 0, 5: 0, 6: 0, 7: 0, 4: 5}, 0)], [], dead={0: ("seer", "vote", 1)}, me=4)
     assert "voted for Player0" not in _public(shared).text
+
+
+def test_a_wolf_never_accuses_or_votes_a_seer_claimant():
+    from agent.werewolf import policies
+    msgs = [say(6, "I am the seer: Player3 is a wolf.", day=2), say(2, "Player6 is lying, vote Player6.", day=2), say(5, "I agree, vote Player6.", day=2)]
+    m = _wolf([], msgs, me=4, allies={9})
+    a = assess(m)
+    ranked = policies.wolf_ranked_targets(m, a, [s for s in m.alive if s not in (4, 9)])
+    assert 6 not in ranked
+    vote = policies.choose_vote(m, [__import__("altruagent").LegalAction(str(s), f"Vote to eliminate Player{s}", {}) for s in (2, 5, 6)])
+    assert int(vote.action_id) != 6
+    assert _public(m).target != 6  # no public accusation of the claimant
+
+
+def test_when_the_accused_defends_we_send_the_other_piece_of_evidence_as_a_second_message():
+    msgs = [say(1, "I'll vote Player3.", day=1)]
+    m = _wolf([(1, {1: 0, 2: 3, 5: 3, 6: 8, 7: 3}, 3)], msgs, dead={8: ("villager", "night_kill", 1)}, me=4, allies=set())
+    # First, the mismatch on Player1 (mismatch outranks the fact).
+    m.messages = [x for x in m.messages]
+    speech = Speech()
+    a = assess(m)
+    first = plan_message(m, a, speech)
+    # (Player6 is the fact-holder; make Player1 hold both so the follow-up has something to say.)
+    assert first.kind == "callout" and first.target == 1
+    record_sent(m, speech, first)
+    from agent.werewolf.memory import ChatRecord
+    m.votes[0].votes[1] = 8  # Player1 also voted the villager alone... now both facts apply to Player1
+    m.messages.append(ChatRecord(50, 2, 1, [], "I am not a wolf, Player4 is deflecting."))
+    second = plan_message(m, assess(m), speech)
+    assert second is not None and second.target == 1 and second.kind == "fact" and "voted for Player8" in second.text
+
+
+def test_no_follow_up_until_the_accused_answers():
+    msgs = [say(1, "I'll vote Player3.", day=1)]
+    m = _wolf([(1, {1: 8, 2: 3, 5: 3, 6: 3, 7: 3}, 3)], msgs, dead={8: ("villager", "night_kill", 1)}, me=4, allies=set())
+    speech = Speech()
+    first = plan_message(m, assess(m), speech)
+    record_sent(m, speech, first)
+    assert plan_message(m, assess(m), speech) is None
 
 
 def test_wolf_copies_the_leading_accusation_but_never_names_itself_or_an_ally():
@@ -81,3 +123,37 @@ def test_last_wolf_standing_speaks_at_once_without_an_ally_note():
 def test_day_one_wolf_still_speaks_first():
     m = memory(role="wolf", allies={9}, day=1)
     assert plan_message(m, assess(m), Speech()).to is None
+
+
+def test_defense_ladder_counter_evidence_then_retaliation_then_clean_votes():
+    from agent.werewolf.messages import _defense
+    msgs = [say(1, "I'll vote Player3.", day=1), say(1, "Player0 is suspicious.", day=2)]
+    m = _wolf([(1, {1: 5, 2: 3, 5: 0, 6: 0, 7: 0}, 0)], msgs)
+    d = _defense(m, assess(m), Speech(first_seq=0))
+    assert d is not None and "wolf tactic" in d.text
+
+
+def test_defense_stays_silent_when_our_votes_hit_a_revealed_villager():
+    from agent.werewolf.messages import _defense
+    m = _wolf([(1, {0: 11, 1: 11}, 11)], [], dead={11: ("villager", "vote", 1)})
+    assert _defense(m, assess(m), Speech()) is None
+
+
+def test_bus_ally_when_most_villagers_accuse_a_wolf():
+    from agent.werewolf.policies import bus_target
+    msgs = [say(s, "Player9 is a wolf, I vote Player9.", day=2) for s in (1, 2, 3, 4, 5, 6, 7, 8)]
+    m = _wolf([], msgs)
+    assert bus_target(m, list(m.alive)) == 9
+
+
+def test_wolf_announces_a_changed_vote_when_target_claims_seer():
+    from agent.werewolf.messages import record_sent
+    msgs = [say(5, "I am the seer.", day=2)]
+    m = _wolf([], msgs)
+    speech = Speech()
+    speech.new_day(m.day)
+    record_sent(m, speech, plan_message.__globals__["Draft"]("Player5 is suspicious.", target=5))
+    d = plan_message(m, assess(m), speech)
+    assert d is not None and d.kind == "switch" and d.target != 5
+    record_sent(m, speech, d)
+    assert plan_message(m, assess(m), speech) is None or plan_message(m, assess(m), speech).kind != "switch"
