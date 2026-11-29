@@ -86,19 +86,46 @@ def test_replies_once_when_accused_then_stops():
     assert plan_message(m, assess(m), speech) is None  # at most 2 public messages a day
 
 
-def test_wolf_speaks_publicly_then_tells_each_ally_the_kill():
+def test_wolf_tells_each_ally_the_kill_first_from_day_two_then_speaks_publicly(monkeypatch):
+    from agent.werewolf import config
+
+    monkeypatch.setattr(config, "WOLF_ALLY_FIRST", True)
     m = memory(role="wolf", allies={4, 9}, dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1}, 1)])
     sent, speech = run_day(m)
-    assert sent[0].to is None and "Player4" not in sent[0].text and "Player9" not in sent[0].text
+    assert [d.to for d in sent[:2]] == [4, 9] or [d.to for d in sent[:2]] == [9, 4]  # allies first
+    public = [d for d in sent if d.to is None]
+    assert public and "Player4" not in public[0].text and "Player9" not in public[0].text
     private = [d for d in sent if d.to is not None]
     assert sorted(d.to for d in private) == [4, 9]
     assert len({d.text for d in private}) == 1 and private[0].text == f"Kill Player{speech.kill_plan} tonight."
 
 
+def test_wolf_speaks_first_when_a_real_fact_applies():
+    m = memory(role="wolf", allies={4, 9}, dead={8: ("villager", "night_kill", 1)}, votes=[(1, {1: 8, 2: 3, 3: 3, 5: 3, 6: 3, 7: 3}, 3)])
+    sent, _ = run_day(m)
+    assert sent[0].to is None and "Player1" in sent[0].text and sorted(d.to for d in sent if d.to is not None) == [4, 9]
+
+
+def test_wolf_tells_the_ally_first_and_waits_when_there_is_nothing_strong_to_say(monkeypatch):
+    from agent.werewolf import config
+
+    monkeypatch.setattr(config, "WOLF_WAIT_WITHOUT_FACT", True)
+    m = memory(role="wolf", allies={4}, dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1}, 1)])
+    sent, _ = run_day(m)
+    assert sent[0].to == 4  # the ally note goes out first; the public message follows on a later call
+    assert any(d.to is None for d in sent[1:])
+
+
+def test_wolf_speaks_first_by_default_even_without_a_fact():
+    m = memory(role="wolf", allies={4}, dead={1: ("villager", "vote", 1)}, votes=[(1, {7: 1}, 1)])
+    sent, _ = run_day(m)
+    assert sent[0].to is None
+
+
 def test_wolf_echoes_an_ally_who_named_a_target_first():
     m = memory(role="wolf", allies={4}, messages=[say(4, "Kill Player8 tonight.", to=[0])])
     sent, speech = run_day(m)
-    assert speech.kill_plan == 8 and sent[-1].text == "Kill Player8 tonight."
+    assert speech.kill_plan == 8 and any(d.text == "Kill Player8 tonight." for d in sent)
 
 
 def test_leak_check_blocks_reveals():

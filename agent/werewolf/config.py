@@ -82,6 +82,21 @@ DAY1_TALK_IS_NOT_EVIDENCE = True
 # Never vote for a lone seer claimant nobody contradicts (the probable seer) while other seats remain.
 PROTECT_LONE_SEER_CLAIMANT = True
 
+# Wolves, day 2 and later: the public message is a real fact first, then a word-versus-vote mismatch (skipped
+# when more than MISMATCH_MAX_SHARE of that day's voters did it), then the accusation the table already leads.
+WOLF_CALLOUTS = True
+MISMATCH_MAX_SHARE = 0.40
+# From day 2 a wolf sends the ally note first and speaks publicly after. OFF by default: in the simulator the
+# later public message cost wolves about 0.47 points per wolf seat (identical games, 3000 seat-games per arm),
+# because the table anchors on whoever accuses first. The fact / callout / copy steps are neutral either way.
+WOLF_ALLY_FIRST = False
+# Speak first only when a real fact or a mismatch applies; otherwise send the ally note, let the table talk, and
+# copy its leading accusation. OFF by default: in the simulator this still cost wolves about 0.31 points per
+# wolf seat (identical games, 1412 wolf seats), since real facts are rare early and the table anchors on the
+# first accuser. Turn on to try it against real LLM tables.
+WOLF_WAIT_WITHOUT_FACT = False
+WOLF_CALLOUT_STEPS = ("fact", "callout", "copy")  # which steps of the wolf opening are on (for A/B tests)
+
 # Tie-breaks. Equal scores used to go to the lowest seat (everyone piled onto Player0 on day 1, and wolves
 # named Player0 as the first kill). With RANDOM_TIEBREAKS the winner is a stable pseudo-random seat instead:
 # per agent for votes and checks, and the same for every wolf at the table for kills, so wolves still agree.

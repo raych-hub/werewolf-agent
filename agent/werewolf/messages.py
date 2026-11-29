@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from . import config
+from .callouts import vote_mismatches
 from .memory import SEER, VILLAGER, WOLF, GameMemory
 from .policies import seer_should_claim, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats
@@ -57,6 +58,17 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
     speech.new_day(memory.day)
     if speech.ended:
         return None
+    if speech.public_sent == 0 and _wolf_opens_late(memory):
+        # From day 2 a wolf tells the ally the kill plan first. The runner then waits for the next message,
+        # so our public message comes after the table has started talking, not before.
+        strong = _wolf_strong(memory, a)
+        if strong is not None and not config.WOLF_ALLY_FIRST:
+            return strong  # a real fact or a mismatch is worth being first for
+        if config.WOLF_ALLY_FIRST or config.WOLF_WAIT_WITHOUT_FACT:
+            private = _ally_message(memory, a, speech)
+            if private is not None:
+                return private  # nothing strong to say: tell the ally the kill, then wait for the table
+        return _wolf_public(memory, a)
     if speech.public_sent == 0:
         return _first_message(memory, a)
     if memory.role == WOLF:
@@ -138,7 +150,7 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
     claimant = _trusted_claimant_naming(memory, a, target)
     if claimant is not None:
         return Draft(f"{p(claimant)}'s seer claim fits the votes so far. I'm voting {p(target)}, their wolf result.", target=target)
-    reason = _reason(memory, a, target)
+    reason = _reason(memory, a, target, distinguishing=memory.role == WOLF)
     if reason:
         return Draft(f"I'm voting {p(target)}. {reason} Who backs this?", target=target)
     return Draft(f"Few facts so far. I lean {p(target)}; tell me why not.", target=target)
@@ -160,6 +172,75 @@ def _claim_text(memory: GameMemory) -> str:
         parts.pop(0)  # keep the newest results when the list gets long
         text = "I'm the seer. " + " ".join(parts) + tail
     return text
+
+
+def _wolf_opens_late(memory: GameMemory) -> bool:
+    return config.WOLF_CALLOUTS and memory.role == WOLF and (memory.day or 1) >= 2
+
+
+def _wolf_strong(memory: GameMemory, a: Assessment) -> Draft | None:
+    """A wolf's reasons worth speaking first for: a real fact, else a word-versus-vote callout."""
+    p = memory.label
+    off_limits = {memory.my_seat} | set(memory.allies)
+    seats = [s for s in memory.alive if s not in off_limits]
+    if not seats:
+        return None
+    steps = config.WOLF_CALLOUT_STEPS
+    for target in wolf_ranked_targets(memory, a, seats) if "fact" in steps else []:
+        reason = _reason(memory, a, target, distinguishing=True)
+        if reason:
+            return Draft(f"I'm voting {p(target)}. {reason} Who backs this?", target=target)
+    heat = a.talk.heat_today
+    callouts = [
+        m
+        for m in (vote_mismatches(memory) if "callout" in steps else [])
+        if m.share <= config.MISMATCH_MAX_SHARE
+        and m.seat in seats
+        and not ({m.said, m.voted} & set(memory.allies))
+    ]
+    if callouts:
+        pick = max(callouts, key=lambda m: (m.day, heat.get(m.seat, 0), memory.tiebreak(m.seat, shared=True)))
+        return Draft(
+            f"{p(pick.seat)} said on day {pick.day} they'd vote {p(pick.said)} and voted {p(pick.voted)}. "
+            "That pattern looks like manipulation.",
+            target=pick.seat,
+        )
+    return None
+
+
+def _wolf_public(memory: GameMemory, a: Assessment) -> Draft:
+    """A wolf's first public message from day 2: a real fact, else a word-versus-vote callout, else the
+    accusation the table already leads (never us or an ally), else the ordinary opening."""
+    strong = _wolf_strong(memory, a)
+    if strong is not None:
+        return strong
+    p = memory.label
+    off_limits = {memory.my_seat} | set(memory.allies)
+    seats = [s for s in memory.alive if s not in off_limits]
+    if not seats:
+        return _opening_draft(memory, a)
+    steps = config.WOLF_CALLOUT_STEPS
+    heat = a.talk.heat_today
+    leaders = [s for s in seats if heat.get(s, 0) >= config.SEER_CLEARED_ACCUSED_HEAT] if "copy" in steps else []
+    if leaders:
+        leader = max(leaders, key=lambda s: (heat[s], memory.tiebreak(s, shared=True)))
+        accuser = _first_accuser(memory, leader, off_limits)
+        fact = _reason(memory, a, leader)
+        if accuser is not None:
+            return Draft(f"I agree with {p(accuser)}: {p(leader)} looks suspicious.{' ' + fact if fact else ''} Who else sees it?", target=leader)
+        if fact:
+            return Draft(f"I'm voting {p(leader)}. {fact} Who backs this?", target=leader)
+    return _opening_draft(memory, a)
+
+
+def _first_accuser(memory: GameMemory, leader: int, off_limits: set[int]) -> int | None:
+    """The first player today (not us or an ally) whose public message accuses ``leader``."""
+    named = re.compile(rf"\bPlayer{leader}\b")
+    for msg in sorted(memory.messages, key=lambda m: m.seq):
+        if msg.day == memory.day and not msg.recipients and msg.sender not in off_limits and msg.sender != leader:
+            if named.search(msg.content) and _ACCUSING.search(msg.content):
+                return msg.sender
+    return None
 
 
 def _defend_cleared(memory: GameMemory, a: Assessment) -> Draft | None:
@@ -225,14 +306,25 @@ def _trusted_claimant_naming(memory: GameMemory, a: Assessment, target: int) -> 
     return None
 
 
-def _reason(memory: GameMemory, a: Assessment, target: int) -> str | None:
-    """One public fact against ``target``, newest first."""
+def _distinguishes(memory: GameMemory, vote, voted: int | None) -> bool:
+    """A vote is a fair point against someone only if it is not what most of the table did, and not what
+    we did ourselves: a wolf accusing "they voted the seer" while having done the same is caught at once."""
+    cast = [t for t in vote.votes.values() if t is not None]
+    share = sum(1 for t in cast if t == voted) / max(1, len(cast))
+    return share <= config.BANDWAGON_SHARE and vote.votes.get(memory.my_seat) != voted
+
+
+def _reason(memory: GameMemory, a: Assessment, target: int, distinguishing: bool = False) -> str | None:
+    """One public fact against ``target``, newest first. With ``distinguishing`` a vote only counts when it
+    sets the target apart from the table and from us."""
     p = memory.label
     revealed = {s: d.role for s, d in memory.deaths.items()}
     if a.claim_status.get(target) == FALSE and target in a.talk.claims:
         return "Their seer claim was false."
     for vote in sorted(memory.votes, key=lambda v: -v.day):
         voted = vote.votes.get(target)
+        if distinguishing and not _distinguishes(memory, vote, voted):
+            continue
         if voted is not None and revealed.get(voted) not in (None, WOLF):
             return f"On day {vote.day} they voted for {p(voted)}, who was a {revealed[voted]}."
     if target in a.talk.manipulators:
@@ -242,6 +334,8 @@ def _reason(memory: GameMemory, a: Assessment, target: int) -> str | None:
     for vote in sorted(memory.votes, key=lambda v: -v.day):
         voted = vote.votes.get(target)
         wolves = [v for v, t in vote.votes.items() if t == voted and revealed.get(v) == WOLF and v != target]
+        if distinguishing and not _distinguishes(memory, vote, voted):
+            continue
         if voted is not None and wolves:
             return f"On day {vote.day} they voted with {p(wolves[0])}, a revealed wolf."
     return None
