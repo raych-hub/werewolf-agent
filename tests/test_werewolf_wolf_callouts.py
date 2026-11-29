@@ -184,3 +184,21 @@ def test_rebuttal_skips_a_player_we_checked_as_villager():
     m.messages.extend([ChatRecord(50, 1, 4, [], "We should still vote and eliminate someone."), ChatRecord(51, 1, 2, [], "Abstaining just helps the wolves.")])
     d = plan_message(m, assess(m), speech)
     assert d is not None and d.text.startswith("Player2,")
+
+
+def test_random_guess_naming_does_not_make_a_cleared_villager_accuser_suspect():
+    from tests.test_werewolf_strategy import memory as mem
+
+    m = mem(role="seer", me=2, n=7, day=1, seer={1: "villager"}, messages=[
+        say(6, "I have no evidence; I'll vote for Player1 as a random guess.", day=1),
+    ])
+    a = assess(m)
+    assert a.suspicion[6] <= a.suspicion[3] + 0.05
+
+
+def test_a_plain_accusation_of_a_cleared_villager_still_counts():
+    from tests.test_werewolf_strategy import memory as mem
+
+    m = mem(role="seer", me=2, n=7, day=1, seer={1: "villager"}, messages=[say(6, "Player1 is a wolf, I'll vote Player1.", day=1)])
+    a = assess(m)
+    assert a.suspicion[6] > a.suspicion[3] + 0.3

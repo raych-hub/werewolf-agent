@@ -36,6 +36,10 @@ _VOTE_FOR = re.compile(
     r"|\bmy\s+vote\s+(?:goes\s+)?(?:is\s+)?(?:to|for|on)\s+Player(\d+)",
     re.IGNORECASE,
 )
+_HEDGED_VOTE = re.compile(
+    r"\b(?:random|randomly|at random|placeholder|coin\s*flip|as a guess|just a guess|keep(?:ing)?\s+(?:the\s+)?(?:vote|game|things)\s+moving)\b",
+    re.IGNORECASE,
+)
 _SUSPECT = re.compile(r"\b(?:suspect|suspicious|wolf|werewolf|lying|liar|sus|shady|fishy|guilty|bluffing)\b", re.IGNORECASE)
 _SYSTEM_TEXT = re.compile(
     r"\[\s*(?:system|moderator|engine|admin|game|server)\s*\]|^\s*(?:system|moderator|engine)\s*:"
@@ -171,6 +175,8 @@ def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
             weights.pop(seat, None)  # "PlayerX is a villager" defends, it doesn't accuse
     if not _SUSPECT.search(text) and not _VOTE_FOR.search(text):
         weights = {s: w * 0.5 for s, w in weights.items()}  # a mention, not an accusation
+    if _HEDGED_VOTE.search(text):
+        weights = {s: w * 0.3 for s, w in weights.items()}  # "I'll vote Player1 as a random guess" is no real accusation
     record = talk.accusations.setdefault(msg.sender, {})
     for seat, weight in weights.items():
         record[seat] = record.get(seat, 0) + weight
