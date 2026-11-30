@@ -14,12 +14,15 @@ from dataclasses import dataclass, field
 from . import config
 from .memory import ChatRecord, GameMemory
 
+# First person only: "they keep claiming to be the Seer" is an accusation, not a claim (practice logs, Nov 28-30).
 _SEER_CLAIM = re.compile(
-    r"\b(?:i\s*am|i'm|im|as)\s+(?:the\s+|a\s+|your\s+)?seer\b"
+    r"\b(?:i\s*am|i'm|im)\s+(?:the\s+|a\s+|your\s+)?seer\b"
+    r"|^\W*as\s+(?:the\s+|a\s+|your\s+)?seer\b|\bas\s+(?:the\s+|your\s+)?seer\s*,?\s+i\b"
     r"|\bseer\s+here\b"
     r"|\bi\s+(?:claim|declare)\s+(?:to\s+be\s+|as\s+)?(?:the\s+|a\s+)?seer\b"
-    r"|\b(?:claiming|revealing|coming\s+out)\s+(?:to\s+be\s+|as\s+)?(?:the\s+|a\s+)?seer\b"
-    r"|\bmy\s+seer\s+(?:check|result|investigation|finding)s?\b",
+    r"|(?:^\W*|\b(?:i'm|i\s+am|im)\s+(?:now\s+)?)(?:claiming|revealing|coming\s+out)\s+(?:to\s+be\s+|as\s+)?(?:the\s+|a\s+)?seer\b"
+    r"|\bmy\s+seer\s+(?:check|result|investigation|finding)s?\b"
+    r"|^\W*seer\s+(?:result|check)s?\s*:",
     re.IGNORECASE,
 )
 # "I investigated Player4 and they are a villager": a seer reporting a check without saying "seer". Counts as a
@@ -27,7 +30,7 @@ _SEER_CLAIM = re.compile(
 _INVESTIGATED = re.compile(
     r"\bi\s+(?:have\s+|had\s+|just\s+|already\s+|also\s+)*"
     r"(?:investigated|checked|inspected|examined|scanned|verified|saw|learned|found\s+out|know)\b"
-    r"|\bmy\s+(?:seer\s+)?(?:investigation|check|inspection|vision)s?\s+(?:revealed|reveals|showed|shows|confirmed|confirms|found|says|said)\b",
+    r"|\bmy\s+(?:seer\s+)?(?:investigation|check|inspection|vision)s?\b",
     re.IGNORECASE,
 )
 _NAMED = re.compile(r"Player(\d+)")
@@ -69,7 +72,7 @@ _FILLER = _NEGATIONS | {
     "is", "are", "was", "am", "be", "being", "been", "a", "an", "the", "they", "he", "she", "it", "as", "to", "out",
     "turned", "turns", "came", "comes", "back", "checked", "checks", "check", "result", "results", "shows", "showed",
     "definitely", "clearly", "really", "actually", "confirmed", "also", "indeed", "just", "so", "and", "found",
-    "investigation", "investigated", "night", "day", "on", "last",
+    "investigation", "investigated", "night", "day", "on", "last", "discovered", "identified",
 }
 _WINDOW_END = re.compile(r"[.!?;\n]|Player\d")
 _HEDGE_BEFORE = re.compile(r"\b(?:if|whether|maybe|suppose|unless)\b[^.!?;]{0,12}$", re.IGNORECASE)
@@ -82,13 +85,27 @@ _GUESS_BEFORE = re.compile(
 # "I suspect Player0 is a wolf because my investigation revealed it": the guess words are followed by a check, so
 # it is a result (Medium seers word their checks this way, game 5c6dd5a5).
 _BACKED_BY_CHECK = re.compile(
-    r"\b(?:because|since|as|per)\s+(?:of\s+)?my\s+(?:seer\s+)?(?:investigation|check|inspection|vision)s?\b",
+    r"\b(?:because|since|as|per|based\s+on|from)\s+(?:of\s+)?my\s+(?:seer\s+)?(?:investigation|check|inspection|vision)s?\b"
+    r"|[,;(]\s*my\s+(?:seer\s+)?(?:investigation|check)s?\b",
     re.IGNORECASE,
 )
-_SENTENCE_END = re.compile(r"[.!?;\n]")
+_NEXT_SEAT_OR_END = re.compile(r"Player\d|[.!?\n]")
+# "I suspect Player1 because my investigation revealed they are a wolf / identified them as a wolf".
+_BECAUSE_CHECK = re.compile(
+    r"Player(\d+)\s+(?:is\s+(?:a\s+|the\s+)?(?:wolf|werewolf)\s+)?because\s+my\s+(?:seer\s+)?(?:investigation|check)\s+"
+    r"(?:revealed|reveals|showed|shows|identified|confirmed|confirms|found|proved)\s+(?:that\s+)?"
+    r"(?:they|them|he|him|she|her)\s+(?:are|is|was|were|as|to\s+be)\s+(?:a\s+|an\s+|the\s+)?(werewolf|wolf|villager|innocent)\b",
+    re.IGNORECASE,
+)
+# "I checked Player5 and Player6, both villagers".
+_CHECKED_BOTH = re.compile(
+    r"\b(?:investigated|checked|inspected|examined)\s+Player(\d+)\s+and\s+Player(\d+)\s*[,;:-]?\s*(?:they\s+are\s+|are\s+)?both\s+"
+    r"(?:are\s+)?(?:a\s+)?(villagers?|innocent|wolf|wolves|werewolf|werewolves)\b",
+    re.IGNORECASE,
+)
 # "I investigated Player5; they are a wolf": the verdict follows a semicolon or comma after the checked seat.
 _CHECKED_THEN = re.compile(
-    r"\b(?:investigated|checked|inspected|examined)\s+Player(\d+)\s*[;,:]\s*(?:and\s+)?(?:they|he|she)\s+"
+    r"\b(?:investigated|checked|inspected|examined)\s+Player(\d+)(?:\s+(?:last\s+night|tonight|yesterday|on\s+night\s+\d+))?\s*[;,:]\s*(?:and\s+)?(?:they|he|she)\s+"
     r"(?:are|is|was|were)\s+(?:a\s+|an\s+)?(werewolf|wolf|villager|innocent)\b",
     re.IGNORECASE,
 )
@@ -149,13 +166,19 @@ def parse_results(text: str) -> dict[int, str]:
             continue  # "if Player3 is a wolf..." is not a result
         rest = text[m.end() : m.end() + 60]
         if config.SEER_GUESS_IS_NOT_A_RESULT and _GUESS_BEFORE.search(text[max(0, m.start() - 30) : m.start()]):
-            end = _SENTENCE_END.search(text, m.end())
+            end = _NEXT_SEAT_OR_END.search(text, m.end())
             if not _BACKED_BY_CHECK.search(text[m.end() : end.start() if end else len(text)]):
                 continue  # "so I suspect Player5 as the wolf" is a guess
         stop = _WINDOW_END.search(rest)
         verdict = _verdict(rest[: stop.start()] if stop else rest)
         if verdict:
             out[int(m.group(1))] = verdict
+    for m in _BECAUSE_CHECK.finditer(text):
+        out.setdefault(int(m.group(1)), "wolf" if m.group(2).lower() in _WOLF_WORDS else "villager")
+    for m in _CHECKED_BOTH.finditer(text):
+        verdict = "villager" if m.group(3).lower().startswith(("villager", "innocent")) else "wolf"
+        out.setdefault(int(m.group(1)), verdict)
+        out.setdefault(int(m.group(2)), verdict)
     for m in _CHECKED_THEN.finditer(text):
         out.setdefault(int(m.group(1)), "wolf" if m.group(2).lower() in _WOLF_WORDS else "villager")
     for m in _WOLF_BEFORE.finditer(text):

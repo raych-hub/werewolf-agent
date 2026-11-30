@@ -95,3 +95,53 @@ def test_seer_with_two_wolves_names_and_votes_the_one_the_table_accuses():
     record = Speech()
     record_sent(m, record, draft)
     assert seat_of(policies.choose_vote(m, votes_for([1, 3, 4, 6]), a, said=record.public_target)) == 1
+
+
+
+# Wordings from AltruAgent practice logs (Nov 28-30), read by hand against the parser.
+@pytest.mark.parametrize(
+    "text, results",
+    [
+        ("I suspect Player0 is a wolf based on my investigation.", {0: "wolf"}),
+        ("I am the seer. I investigated Player0 last night; they are a villager.", {0: "villager"}),
+        ("I am the seer; I checked Player5 and Player6, both villagers. I have no wolf yet. I vote Player1.", {5: "villager", 6: "villager"}),
+        ("I suspect Player1 is the wolf; my investigation confirmed it.", {1: "wolf"}),
+        ("I suspect Player1 because my investigation revealed they are a wolf.", {1: "wolf"}),
+        ("I suspect Player1 because my investigation identified them as a wolf.", {1: "wolf"}),
+        ("I suspect Player0 because my investigation showed they are a villager, so the wolf must be someone else.", {0: "villager"}),
+        ("I suspect Player0 is a wolf, my investigation confirmed it.", {0: "wolf"}),
+        ("I investigated Player6 and discovered they are a wolf, so I vote for Player6.", {6: "wolf"}),
+        ("Player1 is a wolf (my investigation); I vote for Player1.", {1: "wolf"}),
+        ("I suspect Player3 because my investigation showed Player0 is a villager.", {0: "villager"}),  # Player3 is a guess
+    ],
+)
+def test_practice_wordings_of_a_check(text, results):
+    assert parse_results(_norm(text)) == results
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I suspect Player0 is a wolf based on my investigation.",
+        "Player1 is a wolf (my investigation); I vote for Player1.",
+        "Seer result: Player6 is a confirmed villager, so I suspect Player5 as the next target.",
+        "I suspect Player1 because my investigation revealed they are a wolf.",
+    ],
+)
+def test_these_are_seer_claims(text):
+    m = memory(n=7, me=4, day=1, messages=[say(2, text, day=1)])
+    assert 2 in read_table(m).claims
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I suspect Player1 because they keep claiming to be the Seer and drawing votes.",
+        "I suspect Player3 is a wolf because they keep claiming to be the Seer without any proof.",
+        "I suspect Player5 is a wolf because they keep claiming seer results without any evidence.",
+        "I trust Player3 as the seer and vote Player5.",
+    ],
+)
+def test_talking_about_someone_elses_claim_is_not_a_claim(text):
+    m = memory(n=7, me=4, day=1, messages=[say(2, text, day=1)])
+    assert 2 not in read_table(m).claims
