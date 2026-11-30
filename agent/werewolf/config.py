@@ -70,6 +70,11 @@ VILLAGE_FACTS_DISTINGUISH = True
 # guess, not a check result. Medium agents phrase their checks that way; reading the guess as a result made us vote
 # out villagers and call a real seer's claim false (games 7ce84b9b, 395f94ed).
 SEER_GUESS_IS_NOT_A_RESULT = True
+# Our fixed lines (day-1 opening, listening, plain defence, "no clear read", counter) came out word for word in
+# every game, and a Strong agent quoted our opening back at us (practice, Nov 29). ON: each line has a few short
+# wordings, picked per game and day from the session id, so every wolf and villager still sounds alike. OFF: the
+# original wording.
+VARY_LINES = True
 
 # Seer claim timing. A seer who only has results on dead seats, or who cleared nobody under attack, gains
 # nothing by claiming and is usually killed the next night. Besides the emergency triggers (found a wolf,
