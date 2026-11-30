@@ -5,7 +5,7 @@ import pytest
 
 from agent.werewolf import config, policies
 from agent.werewolf.listening import _norm, parse_results, read_table
-from agent.werewolf.messages import Speech, plan_message
+from agent.werewolf.messages import Speech, plan_message, record_sent
 from agent.werewolf.scoring import CREDIBLE, FALSE, assess
 
 from tests.test_werewolf_strategy import memory, say, seat_of, votes_for
@@ -22,6 +22,8 @@ from tests.test_werewolf_strategy import memory, say, seat_of, votes_for
         ("I am the Seer and I investigated Player5; they are a wolf.", {5: "wolf"}),
         ("I'm the seer. Check 1: Player2 villager. Check 2: Player3 WOLF. Vote Player3.", {2: "villager", 3: "wolf"}),
         ("I think Player2 is a wolf.", {}),
+        ("I suspect Player0 is a wolf because my investigation revealed it.", {0: "wolf"}),
+        ("I suspect Player2 is a wolf because they are quiet.", {}),
     ],
 )
 def test_checks_are_results_and_guesses_are_not(text, results):
@@ -69,3 +71,27 @@ def test_both_switches_off_restore_the_old_reading(monkeypatch):
     m = memory(n=7, me=6, day=2, dead={0: ("villager", "vote", 1), 3: ("villager", "night_kill", 2)},
                votes=[(1, {0: 1, 1: 0, 2: 0, 3: 0, 4: 6, 5: 0, 6: 3}, 0)])
     assert "voted for Player0" in plan_message(m, assess(m), Speech()).text
+
+
+def test_wolf_disputes_a_seer_who_words_the_check_as_a_suspicion():
+    """Game 5c6dd5a5 (Medium, day 1): the real seer opened with this line and we never disputed it."""
+    m = memory(role="wolf", me=0, n=7, allies={2}, day=1,
+               messages=[say(3, "I suspect Player0 is a wolf because my investigation revealed it.", day=1)])
+    a = assess(m)
+    assert a.talk.claims[3].results == {0: "wolf"}
+    draft = plan_message(m, a, Speech())
+    assert draft.kind == "counter" and draft.text.startswith("Player3's seer claim is unproven.")
+
+
+def test_seer_with_two_wolves_names_and_votes_the_one_the_table_accuses():
+    """Game f5d7efbb had both wolves found; the claim and the vote go to the wolf the table points at."""
+    m = memory(role="seer", me=5, n=7, day=2, seer={6: "wolf", 1: "wolf"},
+               dead={0: ("villager", "vote", 1), 2: ("villager", "night_kill", 2)},
+               messages=[say(3, "I suspect Player1 because they received a vote from Player0."),
+                         say(4, "I suspect Player1 is a wolf; I'm voting Player1.")])
+    a = assess(m)
+    draft = plan_message(m, a, Speech())
+    assert draft.claim and draft.target == 1 and draft.text.endswith("Vote Player1.")
+    record = Speech()
+    record_sent(m, record, draft)
+    assert seat_of(policies.choose_vote(m, votes_for([1, 3, 4, 6]), a, said=record.public_target)) == 1

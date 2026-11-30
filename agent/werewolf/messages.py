@@ -116,7 +116,7 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
             speech.rebutted = True
             return rebuttal
     if memory.role == SEER and not speech.claimed and seer_should_claim(memory, a):
-        return _claim_draft(memory)  # something changed since our first message (an accusation, a rival claim)
+        return _claim_draft(memory, a)  # something changed since our first message (an accusation, a rival claim)
     if not speech.replied and _accused_since(memory, a, speech):
         speech.replied = True
         defence = _defense(memory, a, speech)
@@ -232,7 +232,7 @@ def _first_message(memory: GameMemory, a: Assessment) -> Draft:
 
 def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
     if memory.role == SEER and seer_should_claim(memory, a):
-        return _claim_draft(memory)
+        return _claim_draft(memory, a)
     others_claimed = any(seat != memory.my_seat for seat in a.talk.claims)
     if not memory.votes and not memory.deaths and not others_claimed:
         if memory.role != WOLF and should_abstain(memory, a):
@@ -267,17 +267,18 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
     return Draft(f"Few facts so far. I lean {p(target)}; tell me why not.", target=target)
 
 
-def _claim_draft(memory: GameMemory) -> Draft:
+def _claim_draft(memory: GameMemory, a: Assessment) -> Draft:
     wolves = [s for s, r in memory.seer_results.items() if r == WOLF and s in memory.alive]
-    return Draft(_claim_text(memory), claim=True, target=wolves[0] if wolves else None)
+    # With two wolves found, name the one our vote will go to: the one the table already accuses (game f5d7efbb).
+    target = village_vote_target(memory, a, wolves) if wolves else None
+    return Draft(_claim_text(memory, target), claim=True, target=target)
 
 
-def _claim_text(memory: GameMemory) -> str:
+def _claim_text(memory: GameMemory, target: int | None) -> str:
     p = memory.label
     results = list(memory.seer_results.items())
-    wolves = [s for s, r in results if r == WOLF and s in memory.alive]
     parts = [f"Check {i + 1}: {p(s)} {'WOLF' if r == WOLF else 'villager'}." for i, (s, r) in enumerate(results)]
-    tail = f" Vote {p(wolves[0])}." if wolves else ""  # noqa: E501
+    tail = f" Vote {p(target)}." if target is not None else ""
     text = "I'm the seer. " + " ".join(parts) + tail
     while len(text.split()) > config.OUR_MAX_WORDS and len(parts) > 1:
         parts.pop(0)  # keep the newest results when the list gets long

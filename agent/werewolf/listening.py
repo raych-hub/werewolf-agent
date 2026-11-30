@@ -26,7 +26,8 @@ _SEER_CLAIM = re.compile(
 # claim only together with a parsed verdict, so "I saw Player3 vote for a villager" does not.
 _INVESTIGATED = re.compile(
     r"\bi\s+(?:have\s+|had\s+|just\s+|already\s+|also\s+)*"
-    r"(?:investigated|checked|inspected|examined|scanned|verified|saw|learned|found\s+out|know)\b",
+    r"(?:investigated|checked|inspected|examined|scanned|verified|saw|learned|found\s+out|know)\b"
+    r"|\bmy\s+(?:seer\s+)?(?:investigation|check|inspection|vision)s?\s+(?:revealed|reveals|showed|shows|confirmed|confirms|found|says|said)\b",
     re.IGNORECASE,
 )
 _NAMED = re.compile(r"Player(\d+)")
@@ -78,6 +79,13 @@ _GUESS_BEFORE = re.compile(
     r"(?:\s+(?:that|it's|its|it\s+is|strongly|really|now|also))*\s*$",
     re.IGNORECASE,
 )
+# "I suspect Player0 is a wolf because my investigation revealed it": the guess words are followed by a check, so
+# it is a result (Medium seers word their checks this way, game 5c6dd5a5).
+_BACKED_BY_CHECK = re.compile(
+    r"\b(?:because|since|as|per)\s+(?:of\s+)?my\s+(?:seer\s+)?(?:investigation|check|inspection|vision)s?\b",
+    re.IGNORECASE,
+)
+_SENTENCE_END = re.compile(r"[.!?;\n]")
 # "I investigated Player5; they are a wolf": the verdict follows a semicolon or comma after the checked seat.
 _CHECKED_THEN = re.compile(
     r"\b(?:investigated|checked|inspected|examined)\s+Player(\d+)\s*[;,:]\s*(?:and\s+)?(?:they|he|she)\s+"
@@ -139,9 +147,11 @@ def parse_results(text: str) -> dict[int, str]:
     for m in _NAMED.finditer(text):
         if _HEDGE_BEFORE.search(text[max(0, m.start() - 18) : m.start()]):
             continue  # "if Player3 is a wolf..." is not a result
-        if config.SEER_GUESS_IS_NOT_A_RESULT and _GUESS_BEFORE.search(text[max(0, m.start() - 30) : m.start()]):
-            continue  # "so I suspect Player5 as the wolf" is a guess
         rest = text[m.end() : m.end() + 60]
+        if config.SEER_GUESS_IS_NOT_A_RESULT and _GUESS_BEFORE.search(text[max(0, m.start() - 30) : m.start()]):
+            end = _SENTENCE_END.search(text, m.end())
+            if not _BACKED_BY_CHECK.search(text[m.end() : end.start() if end else len(text)]):
+                continue  # "so I suspect Player5 as the wolf" is a guess
         stop = _WINDOW_END.search(rest)
         verdict = _verdict(rest[: stop.start()] if stop else rest)
         if verdict:
