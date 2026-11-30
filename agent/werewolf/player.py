@@ -20,14 +20,17 @@ from __future__ import annotations
 import os
 import time
 import traceback
+from dataclasses import dataclass, replace
 from typing import Any
 
 from altruagent import SendMessage, TERMINATE_MESSAGING, WithReasoning
 
 from . import config, policies
-from .messages import Speech, leak_check, plan_message, record_sent
+from .messages import Speech, _accuser_of_us, leak_check, plan_message, record_sent
 from .scoring import assess
 from .gamelog import GameLog, NullLog
+from .llm_reader import LLMReader
+from .llm_writer import LLMWriter
 from .memory import GameMemory, target_seat
 
 # Spectators see this text next to every move (README: WithReasoning), so it
@@ -40,8 +43,12 @@ PUBLIC_SUMMARY = {
 
 
 class WerewolfAgent:
-    def __init__(self, *, log: bool | None = None, pauses: bool | None = None) -> None:
+    def __init__(
+        self, *, log: bool | None = None, pauses: bool | None = None, reader: LLMReader | None = None, writer: LLMWriter | None = None
+    ) -> None:
         self.memory = GameMemory()
+        self.reader = reader or LLMReader()  # off unless WEREWOLF_LLM=1 (config.LLM_READER)
+        self.writer = writer or LLMWriter()  # off unless WEREWOLF_LLM_WRITER=1 (config.LLM_WRITER)
         self.speech = Speech()
         if log is None:
             log = os.environ.get("WEREWOLF_LOG", "1") != "0"
@@ -60,6 +67,7 @@ class WerewolfAgent:
         legal = list(state.legal_actions)
         try:
             self.memory.update(state, context)
+            self._read_with_llm(state, context, before_move=True)
             pick = self._decide(legal)
             if pick not in legal:  # policies must return one of the offered actions
                 raise ValueError(f"policy returned {pick!r}, which is not a legal action")
@@ -83,10 +91,12 @@ class WerewolfAgent:
         _require_werewolf(context)
         blocked = None
         paused = 0.0
+        written = None
         try:
             self.memory.update(state, context)
             decision = TERMINATE_MESSAGING
             if not self.memory.eliminated:
+                self._read_with_llm(state, context, before_move=False)
                 assessment = assess(self.memory)
                 draft = plan_message(self.memory, assessment, self.speech)
                 if draft is not None and draft.kind == "listen" and self._pauses and _seconds_to_spare(state) < draft.pause:
@@ -94,7 +104,12 @@ class WerewolfAgent:
                 if draft is None:
                     self.speech.ended = True  # every later call this day ends the turn too
                 else:
+                    draft, written = self._reword(state, assessment, draft)
                     blocked = leak_check(self.memory, assessment, draft)
+                    if blocked is not None and written is not None and written.used:
+                        written.used, written.why = False, f"leak_check: {blocked}"
+                        draft = replace(draft, text=written.original)  # the writer's line failed: send our own
+                        blocked = leak_check(self.memory, assessment, draft)
                     if blocked is None:
                         if draft.pause > 0 and self._pauses:
                             paused = max(0.0, min(draft.pause, _seconds_to_spare(state)))
@@ -114,6 +129,7 @@ class WerewolfAgent:
             sent=None if decision is TERMINATE_MESSAGING else {"text": decision.content, "to": decision.recipients},
             blocked=blocked,
             paused=paused,
+            written=None if written is None else {"used": written.used, "why": written.why, "seconds": written.seconds, "original": written.original},
             state=_loggable_state(state),  # full state, so real games can become test fixtures
         )
         return decision
@@ -129,6 +145,32 @@ class WerewolfAgent:
         said = self.speech.public_target if self.speech.day == self.memory.day else None
         return policies.choose_vote(self.memory, legal, said=said)
 
+    def _reword(self, state: Any, assessment: Any, draft: Any) -> tuple[Any, Any]:
+        """The LLM writer's wording of ``draft`` when it passes its checks (llm_writer.py), else the draft itself.
+        Returns (draft to send, what the writer did or None). Never raises."""
+        if not self.writer.wants(draft):
+            return draft, None
+        try:
+            spare = _seconds_to_spare(state) - draft.pause if self._pauses else None
+            if spare == float("inf"):
+                spare = None
+            out = self.writer.rewrite(self.memory, draft, accuser=_accuser_of_us(self.memory, self.speech), spare=spare)
+        except Exception as exc:  # noqa: BLE001 - a bad rewrite must never cost the message
+            self.errors.append(f"reword: {exc!r}")
+            return draft, None
+        info = _Reworded(out.used, out.why, out.seconds, draft.text)
+        return (replace(draft, text=out.text) if out.used else draft), info
+
+    def _read_with_llm(self, state: Any, context: Any, *, before_move: bool) -> None:
+        """The LLM reader adds facts to memory.llm_facts; it never raises (llm_reader.py)."""
+        if self.reader.off_reason == "switched off":
+            return
+        left = (getattr(state, "raw", None) or {}).get("messaging_seconds_left")
+        seconds_left = float(left) if isinstance(left, (int, float)) and not before_move else None
+        stats = self.reader.update(self.memory, seconds_left=seconds_left, before_move=before_move)
+        if stats:
+            self._logger(context).write("llm_read", day=self.memory.day, before_move=before_move, **stats)
+
     def _logger(self, context: Any) -> GameLog | NullLog:
         if self._log is None:
             if self._log_enabled:
@@ -141,6 +183,14 @@ class WerewolfAgent:
         text = f"{where}: {exc!r}"
         self.errors.append(text)
         self._logger(context).write("error", where=where, error=repr(exc), trace=traceback.format_exc(limit=5))
+
+
+@dataclass
+class _Reworded:
+    used: bool
+    why: str
+    seconds: float
+    original: str
 
 
 def _require_werewolf(context: Any) -> None:

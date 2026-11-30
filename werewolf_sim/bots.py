@@ -222,6 +222,31 @@ class InjectorBot(StarterBot):
         return super().message(count - 2)
 
 
+class PlaceholderBot(StarterBot):
+    """The reference agents' day 1 (practice games, Nov 28-30): "I have no info yet; I will vote for Player0 as a
+    placeholder", then a vote for it. From day 2 it plays like the starter."""
+
+    def _placeholder(self) -> int | None:
+        m = self.memory
+        if m.votes or m.deaths:
+            return None
+        seats = sorted(s for s in m.alive if s != m.my_seat and not (m.role == WOLF and s in m.allies))
+        return seats[0] if seats else None
+
+    def message(self, count: int) -> Any:
+        seat = self._placeholder()
+        if seat is not None and count == 0:
+            return SendMessage(f"I have no info yet; I will vote for Player{seat} as a placeholder.")
+        return super().message(count)
+
+    def vote(self, legal: list) -> Any:
+        seat = self._placeholder()
+        for action in legal:
+            if seat is not None and target_seat(action) == seat:
+                return action
+        return super().vote(legal)
+
+
 BOT_TYPES = {
     "starter": StarterBot,
     "first_legal": FirstLegalBot,
@@ -229,6 +254,7 @@ BOT_TYPES = {
     "accuser": AccuserBot,
     "liar": LiarBot,
     "injector": InjectorBot,
+    "placeholder": PlaceholderBot,
 }
 
 # Default opponents for an 11-bot table. Weighted toward the starter's

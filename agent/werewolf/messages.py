@@ -23,7 +23,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field, replace
 
-from . import config
+from . import accusation, config, day1
 from .callouts import vote_mismatches
 from .memory import SEER, VILLAGER, WOLF, GameMemory
 from .policies import bus_target, claimants_naming_us, seer_should_claim, wolf_final_vote, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
@@ -38,6 +38,8 @@ class Draft:
     target: int | None = None  # the seat this message asks the table to vote for
     kind: str | None = None  # "fact" | "callout" | "copy": what a wolf's accusation rests on
     pause: float = 0.0  # seconds to wait before sending (speak second, keep listening); the runtime only
+    accuser: int | None = None  # a reply: the player it answers
+    facts: tuple = ()  # a reply: the verified facts it states (accusation.py); the LLM writer may use only these
 
 
 @dataclass
@@ -62,6 +64,7 @@ class Speech:
     rebutted: bool = False  # we have answered someone who pushed back on abstaining
     listened: bool = False  # we have sent today's "still here" line to keep our turn open
     countered: bool = False  # (wolves) we have answered a seer claim that names us
+    answered: set[int] = field(default_factory=set)  # accusers we have answered today (accusation.py)
 
     def new_day(self, day: int | None) -> None:
         if day != self.day:
@@ -99,7 +102,7 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         return _wolf_public(memory, a)
     if speech.public_sent == 0:
         first = _first_message(memory, a)
-        if config.SPEAK_SECOND and first.to is None and not _others_spoke_today(memory):
+        if config.SPEAK_SECOND and first.to is None and first.kind != "seat0" and not _others_spoke_today(memory):
             first = replace(first, pause=config.SPEAK_SECOND_PAUSE)  # let the table open the day
         return first
     if memory.role == WOLF:
@@ -118,17 +121,22 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
             return rebuttal
     if memory.role == SEER and not speech.claimed and seer_should_claim(memory, a):
         return _claim_draft(memory, a)  # something changed since our first message (an accusation, a rival claim)
-    if not speech.replied and _accused_since(memory, a, speech):
+    if speech.public_sent < config.MAX_PUBLIC_MESSAGES:
+        found = accusation.fact_reply(memory, a, speech)
+        if found is not None:
+            text, _kind, who, facts = found
+            return Draft(text, kind="reply", accuser=who, facts=facts)
+    if not speech.replied and not speech.answered and _accused_since(memory, a, speech):
         speech.replied = True
         defence = _defense(memory, a, speech)
         if defence is None and config.KEEP_LISTENING:
             defence = _plain_defense(memory, speech)
-        return defence
+        return defence if defence is None or defence.kind else replace(defence, kind="reply")
     if not speech.replied:
         defence = _defend_cleared(memory, a)
         if defence is not None:
             speech.replied = True
-            return defence
+            return replace(defence, kind="reply")
     if config.KEEP_LISTENING and not speech.listened:
         speech.listened = True
         return _listening_line(memory, speech)
@@ -221,6 +229,14 @@ _LINES: dict[str, tuple[str, list[str]]] = {
             "Not much to go on. My lean is {t}; tell me why not.",
         ],
     ),
+    "seat0": (
+        "A placeholder vote on the lowest seat is just a coin flip that helps the wolves. I'm voting {t} unless someone gives me a real reason.",
+        [
+            "A placeholder vote on the lowest seat is just a coin flip that helps the wolves. I'm voting {t} unless someone gives me a real reason.",
+            "Voting the first seat for no reason isn't a plan. If we have to guess, I'm on {t}, and I'll change for a real reason.",
+            "Nobody has evidence yet, so don't default to the lowest seat. I'm voting {t}; give me a real reason and I'll switch.",
+        ],
+    ),
     "backs": ("Who backs this?", ["Who backs this?", "Who agrees?", "Anyone see it differently?"]),
     "counter": (
         "{c}'s seer claim is unproven. A wolf would fake a seer claim to get a villager voted out. Don't vote on a claim nobody can check.",
@@ -273,6 +289,8 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
             speech.public_target = draft.target
         if draft.claim:
             speech.claimed = True
+        if draft.kind == "reply" and draft.accuser is not None:
+            speech.answered.add(draft.accuser)
         if draft.kind == "switch":
             speech.switched += 1
         if draft.kind == "abstain":
@@ -314,6 +332,11 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
         return _claim_draft(memory, a)
     others_claimed = any(seat != memory.my_seat for seat in a.talk.claims)
     if not memory.votes and not memory.deaths and not others_claimed:
+        if day1.seat0_plan(memory):
+            # Player0 is the seat the table defaults to on day 1 (day1.py): speak first and offer another name.
+            alt = day1.alternative_target(memory)
+            if alt is not None:
+                return Draft(_line(memory, "seat0", t=memory.label(alt)), target=alt, kind="seat0")
         if memory.role != WOLF and should_abstain(memory, a):
             # Never ask the seer to reveal here: we may be the seer, and a villager's ask only helps the wolves.
             return Draft(

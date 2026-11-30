@@ -21,7 +21,7 @@ import math
 import re
 from typing import Any
 
-from . import config
+from . import config, day1
 from .listening import _SUSPECT, _VOTE_FOR, _norm
 from .memory import SEER, WOLF, GameMemory, abstain_action, target_seat
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, Assessment, assess, kill_scores
@@ -165,6 +165,9 @@ def village_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> 
     if known_wolves:
         return max(known_wolves, key=lambda s: (a.talk.heat_today.get(s, 0), memory.tiebreak(s)))
     candidates = _vote_candidates(a, seats)
+    crowd = day1.crowd_target(memory, candidates)
+    if crowd is not None:
+        return crowd  # day 1, no evidence: the table has said where it is going (day1.py)
     top = max(a.suspicion.get(s, 0) for s in candidates)
     close = [s for s in candidates if a.suspicion.get(s, 0) >= top * (1 - config.CLOSE_CALL)]
     # Among close calls, back the seat the table already names; then the lower seat.
@@ -172,6 +175,9 @@ def village_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> 
 
 
 def wolf_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
+    crowd = day1.crowd_target(memory, [s for s in seats if s not in memory.allies and s not in a.talk.claims])
+    if crowd is not None:
+        return crowd  # day 1: voting with the table is safe, and never on an ally (day1.py)
     return wolf_pick(memory, a, wolf_ranked_targets(memory, a, seats))
 
 

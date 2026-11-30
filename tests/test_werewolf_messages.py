@@ -201,3 +201,12 @@ def test_night_kill_follows_the_plan_told_to_allies():
     ctx = DecisionContext(session_id="s", tournament_id=None, game_type="werewolf", agent_id="a", seat_position=4)
     decision = agent.choose_action(make_state(obs, actions=actions), ctx)
     assert decision.action.action_id == "8"
+
+
+@__import__("pytest").fixture(autouse=True)
+def _tables_where_we_are_not_player0(monkeypatch):
+    """These tests build a table with us as Player0 (the helper's default) and test the usual day-1 opening;
+    Player0's own plan (day1.py, tests/test_werewolf_day1_plan.py) is switched off here."""
+    from agent.werewolf import config
+
+    monkeypatch.setattr(config, "DAY1_SEAT0_PLAN", False)

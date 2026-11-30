@@ -67,3 +67,12 @@ def test_switch_off_gives_the_original_wording(monkeypatch):
     m = memory(day=1)
     m.salt = "anything"
     assert _line(m, "open_day1") == _LINES["open_day1"][0]
+
+
+@__import__("pytest").fixture(autouse=True)
+def _tables_where_we_are_not_player0(monkeypatch):
+    """These tests build a table with us as Player0 (the helper's default) and test the usual day-1 opening;
+    Player0's own plan (day1.py, tests/test_werewolf_day1_plan.py) is switched off here."""
+    from agent.werewolf import config
+
+    monkeypatch.setattr(config, "DAY1_SEAT0_PLAN", False)

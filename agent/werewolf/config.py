@@ -203,3 +203,53 @@ def default_wolf_count(table_size: int) -> int:
     if table_size >= 12:
         return 3
     return 2
+
+# LLM reader (v3). An LLM turns other players' public messages into facts (seer claims, seer results,
+# accusations, fake system text) that the patterns in listening.py missed. It only ADDS facts: every fact must
+# quote the message word for word (and name the seat it is about), the patterns' reading is never changed, and an
+# accusation only the LLM found counts at most LLM_ACCUSE_WEIGHT (a seer's wolf result counts 3.0). It never sees
+# our role, our allies, our seer results or private messages, and nothing it returns is sent to the table.
+# OFF unless WEREWOLF_LLM=1. Needs OPENAI_API_KEY (and optionally OPENAI_MODEL) in the environment or .env;
+# without a key, or after LLM_MAX_FAILURES errors in a game, the agent plays exactly like v2.
+LLM_READER = os.environ.get("WEREWOLF_LLM") == "1"
+LLM_TIMEOUT = 6.0  # seconds per request
+LLM_MAX_CALLS_PER_GAME = 40
+LLM_MAX_CALLS_PER_DAY = 6  # during discussion; the read before a move may go over it (still within the game cap)
+LLM_MIN_BATCH = 2  # during discussion, wait until this many messages are unread (before a move: any)
+LLM_MAX_BATCH = 8  # messages per request (about 2-4 s with gpt-4o-mini)
+LLM_MAX_FAILURES = 2
+LLM_ACCUSE_WEIGHT = 1.0
+# Optional JSON file of saved replies (simulator and evals): the same message is never paid for twice.
+LLM_CACHE = os.environ.get("WEREWOLF_LLM_CACHE") or None
+
+# LLM writer (v3). The code still decides everything: who to accuse or vote for, which facts to cite, whether to
+# speak at all. The writer only rewords the line the code already chose, so it sounds like a person answering this
+# conversation instead of a fixed line that repeats from game to game. Only replies and "still here" lines are
+# reworded (WRITER_KINDS); seer claims, vote changes, call-outs of fake claims, abstain lines and private messages
+# to allies always keep their exact wording. The writer never sees our role, our allies or private messages.
+# Every rewrite is checked (llm_writer.check): it must name exactly the seats the draft names (plus the accuser),
+# add no number, no role word and no fact the draft lacks, and stay within WRITER_MAX_WORDS. Anything else, a
+# slow or failed request, or a leak_check failure sends the original line. OFF unless WEREWOLF_LLM_WRITER=1;
+# needs OPENAI_API_KEY (and optionally OPENAI_MODEL). WEREWOLF_LLM_CACHE also saves rewrites for reruns.
+LLM_WRITER = os.environ.get("WEREWOLF_LLM_WRITER") == "1"
+# "counter" (a wolf answering a seer claim that names it) is left out: the line is tuned from a real loss and one
+# test rewrite came out garbled. Add it to the tuple to let the writer reword it too.
+WRITER_KINDS = ("reply", "defense", "listen")
+WRITER_TIMEOUT = 5.0  # seconds per request; never asked when the discussion window is too close to its end
+WRITER_MAX_CALLS_PER_GAME = 15
+WRITER_MAX_FAILURES = 2  # errors or timeouts in one game; then the writer is off until the game ends
+WRITER_MAX_WORDS = 30
+
+# Day-1 plan (day1.py). In 44 practice games against the reference agents the table voted out Player0 on day 1 in
+# 40 (63% of all day-1 votes), by their own account as a "placeholder". DAY1_FOLLOW_CROWD: with no evidence, vote the
+# seat at least DAY1_CROWD_MIN other players say in public they will vote (a trusted seer result still comes first,
+# and a wolf never follows a crowd onto an ally). DAY1_SEAT0_PLAN: as Player0, speak first (no SPEAK_SECOND pause)
+# and say a placeholder vote on the lowest seat is no reason, naming the seat we will vote instead.
+DAY1_FOLLOW_CROWD = True
+DAY1_CROWD_MIN = 2
+DAY1_SEAT0_PLAN = True
+
+# Replies to accusations (accusation.py). The accuser's point is answered with facts from records other players
+# cannot write (message senders, the published vote tally, revealed roles), never with anything they said.
+# At most this many accusers are answered a day, one answer each.
+ACCUSATION_MAX_REPLIES = 2

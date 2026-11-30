@@ -75,3 +75,12 @@ def test_no_ask_on_day_one_from_the_seer_from_wolves_or_once_someone_has_claimed
     assert "share it now" not in plan_message(wolf, assess(wolf), Speech()).text
     claimed = memory(day=2, dead={11: ("villager", "night_kill", 2)}, messages=[say(3, "I am the seer. Player9 is a wolf.")])
     assert "share it now" not in plan_message(claimed, assess(claimed), Speech()).text
+
+
+@__import__("pytest").fixture(autouse=True)
+def _tables_where_we_are_not_player0(monkeypatch):
+    """These tests build a table with us as Player0 (the helper's default) and test the usual day-1 opening;
+    Player0's own plan (day1.py, tests/test_werewolf_day1_plan.py) is switched off here."""
+    from agent.werewolf import config
+
+    monkeypatch.setattr(config, "DAY1_SEAT0_PLAN", False)

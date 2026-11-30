@@ -82,6 +82,7 @@ class GameMemory:
     winner: str | None = None
     parse_problems: set[str] = field(default_factory=set)
     salt: str = ""  # the game's session id: seeds the tie-breaks
+    llm_facts: dict[str, dict] = field(default_factory=dict)  # LLM reader: message key -> checked facts (v3)
     _seen_seqs: set[int] = field(default_factory=set)
 
     # ------------------------------------------------------------------ update

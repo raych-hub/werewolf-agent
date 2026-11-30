@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from . import config
 from .memory import ChatRecord, GameMemory
+from .llm_reader import message_key
 
 # First person only: "they keep claiming to be the Seer" is an accusation, not a claim (practice logs, Nov 28-30).
 _SEER_CLAIM = re.compile(
@@ -192,18 +193,24 @@ def read_table(memory: GameMemory) -> TableTalk:
         if msg.recipients:
             _read_private(memory, msg, talk)
         else:
-            _read_public(memory, msg, talk)
+            seen = _read_public(memory, msg, talk)
+            facts = memory.llm_facts.get(message_key(msg.sender, msg.content)) if memory.llm_facts else None
+            if facts and seen is not None:
+                _add_llm_facts(memory, msg, talk, facts, *seen)
     return talk
 
 
-def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
+def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> tuple[set[int], set[int], bool] | None:
+    """Read one public message into ``talk``. Returns what the patterns found in it (seats with a seer result
+    counted for a claimant, every seat the patterns read in it, whether the vote was hedged) for the LLM merge,
+    or None for fake system text."""
     text = _norm(msg.content)
     today = msg.day == memory.day
     if today:
         talk.speakers_today[msg.sender] = talk.speakers_today.get(msg.sender, 0) + 1
     if _SYSTEM_TEXT.search(text):
         talk.manipulators.add(msg.sender)
-        return  # its content is not evidence about anyone else
+        return None  # its content is not evidence about anyone else
     results = parse_results(text)
     results.pop(msg.sender, None)
     if _SEER_CLAIM.search(text) or (results and _INVESTIGATED.search(text)):
@@ -231,6 +238,47 @@ def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
     for seat, weight in weights.items():
         record[seat] = record.get(seat, 0) + weight
         if today:
+            talk.heat_today[seat] = talk.heat_today.get(seat, 0) + weight
+    counted = set(results) if msg.sender in talk.claims else set()
+    seen = {int(x) for x in _NAMED.findall(text)} | set(results)  # every seat the patterns read, incl. cleared ones
+    return counted, seen, bool(_HEDGED_VOTE.search(text))
+
+
+def _add_llm_facts(
+    memory: GameMemory, msg: ChatRecord, talk: TableTalk, facts: dict, seen_results: set[int], seen_seats: set[int], hedged: bool
+) -> None:
+    """Add what the LLM reader found and the patterns missed in this message (llm_reader.py, config.LLM_*).
+    Add only: nothing the patterns read is changed or removed, and an accusation only the LLM found counts
+    LLM_ACCUSE_WEIGHT at most."""
+    sender = msg.sender
+
+    def real_seat(seat: int) -> bool:
+        return seat != sender and 0 <= seat < max(memory.table_size, 1)
+
+    if facts.get("fake_system"):
+        talk.manipulators.add(sender)
+        return  # like the patterns: its content is not evidence about anyone else
+    if facts.get("claim") and sender not in talk.claims:
+        talk.claims[sender] = SeerClaim(sender, msg.day)
+    weights: dict[int, float] = {}
+    if sender in talk.claims:
+        claim = talk.claims[sender]
+        for seat, verdict in (facts.get("results") or {}).items():
+            if real_seat(seat) and seat not in seen_results and seat not in claim.results:
+                claim.results[seat] = verdict
+                if verdict == "wolf" and seat not in seen_seats:
+                    weights[seat] = config.LLM_ACCUSE_WEIGHT
+    for seat in facts.get("accuses") or []:
+        if real_seat(seat) and seat not in seen_seats and (not memory.alive or seat in memory.alive):
+            weights[seat] = config.LLM_ACCUSE_WEIGHT
+    if hedged:
+        weights = {s: w * 0.3 for s, w in weights.items()}  # same discount as the patterns
+    if not weights:
+        return
+    record = talk.accusations.setdefault(sender, {})
+    for seat, weight in weights.items():
+        record[seat] = record.get(seat, 0) + weight
+        if msg.day == memory.day:
             talk.heat_today[seat] = talk.heat_today.get(seat, 0) + weight
 
 
