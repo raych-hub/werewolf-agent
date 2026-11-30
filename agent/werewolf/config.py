@@ -75,6 +75,11 @@ SEER_GUESS_IS_NOT_A_RESULT = True
 # wordings, picked per game and day from the session id, so every wolf and villager still sounds alike. OFF: the
 # original wording.
 VARY_LINES = True
+# How our seer words a claim. ON: like the reference seers, "I am the Seer: I investigated Player1, and Player1 is a
+# WOLF. I vote for Player1." In practice (Nov 29-30, Medium) a reference seer's claim in that form drew 5 of 6 votes,
+# while ours ("I'm the seer. Check 1: Player1 WOLF. Vote Player1.") drew 1-2 and our seer was voted out as "quiet".
+# It keeps "Seer" and "PlayerN is a WOLF", the patterns rule-based bots look for. OFF: the old "Check 1:" list.
+SEER_CLAIM_NATURAL = True
 
 # Seer claim timing. A seer who only has results on dead seats, or who cleared nobody under attack, gains
 # nothing by claiming and is usually killed the next night. Besides the emergency triggers (found a wolf,

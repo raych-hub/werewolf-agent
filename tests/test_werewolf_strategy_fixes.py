@@ -75,7 +75,7 @@ def test_seer_can_claim_in_her_second_message_when_an_accusation_arrives():
     record_sent(m, speech, first)
     m.messages.append(ChatRecord(0, 2, 6, [], "Player4 is suspicious, vote Player4."))
     second = plan_message(m, assess(m), speech)
-    assert second is not None and second.claim and "seer" in second.text.lower() and "Player4 villager" in second.text
+    assert second is not None and second.claim and "seer" in second.text.lower() and "Player4 is a villager" in second.text
     record_sent(m, speech, second)
     third = plan_message(m, assess(m), speech)
     assert third is not None and third.kind == "listen"  # the claim is out; only our stance, unless accused

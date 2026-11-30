@@ -91,7 +91,7 @@ def test_seer_with_two_wolves_names_and_votes_the_one_the_table_accuses():
                          say(4, "I suspect Player1 is a wolf; I'm voting Player1.")])
     a = assess(m)
     draft = plan_message(m, a, Speech())
-    assert draft.claim and draft.target == 1 and draft.text.endswith("Vote Player1.")
+    assert draft.claim and draft.target == 1 and draft.text.endswith("I vote for Player1.")
     record = Speech()
     record_sent(m, record, draft)
     assert seat_of(policies.choose_vote(m, votes_for([1, 3, 4, 6]), a, said=record.public_target)) == 1
@@ -145,3 +145,23 @@ def test_these_are_seer_claims(text):
 def test_talking_about_someone_elses_claim_is_not_a_claim(text):
     m = memory(n=7, me=4, day=1, messages=[say(2, text, day=1)])
     assert 2 not in read_table(m).claims
+
+
+
+@pytest.mark.parametrize(
+    "seer",
+    [{6: "villager", 10: "wolf"}, {6: "wolf", 1: "wolf"}, {3: "villager"}, {s: "villager" for s in range(1, 9)} | {9: "wolf"}],
+)
+def test_our_natural_seer_claim_reads_back_exactly_and_fits(seer):
+    """SEER_CLAIM_NATURAL: other agents (and our own parser) read every result back from our claim."""
+    import re
+
+    m = memory(role="seer", day=3, seer=seer)
+    draft = plan_message(m, assess(m), Speech())
+    assert draft.claim and draft.text.startswith("I am the Seer: I investigated ")
+    assert len(draft.text.split()) <= config.OUR_MAX_WORDS
+    read = parse_results(_norm(draft.text))
+    assert all(seer[s] == r for s, r in read.items()) and draft.target in (None, *read)
+    if draft.target is not None:
+        assert re.search(rf"Player{draft.target}\s+is\s+a\s+WOLF", draft.text)  # the pattern rule-based bots match
+        assert draft.text.endswith(f"I vote for Player{draft.target}.")

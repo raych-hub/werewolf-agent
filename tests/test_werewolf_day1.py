@@ -56,7 +56,7 @@ def test_wolf_keeps_the_ordinary_day_one_line_and_still_votes():
 def test_claim_text_does_not_say_night():
     m = memory(role="seer", day=2, seer={6: "villager", 10: "wolf"})
     draft = plan_message(m, assess(m), Speech())
-    assert draft is not None and "Night" not in draft.text and "Check 2: Player10 WOLF" in draft.text
+    assert draft is not None and "Night" not in draft.text and "Player10 is a WOLF" in draft.text
 
 
 def test_villager_asks_the_seer_to_share_from_day_two_when_nobody_has_claimed():

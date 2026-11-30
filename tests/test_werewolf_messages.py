@@ -60,7 +60,15 @@ def test_two_seer_claims_vote_one_of_them():
 def test_seer_claims_a_found_wolf_with_full_results():
     m = memory(role="seer", day=2, seer={6: "villager", 10: "wolf"})
     claim = run_day(m)[0][0]
-    assert claim.claim and claim.text == "I'm the seer. Check 1: Player6 villager. Check 2: Player10 WOLF. Vote Player10."
+    assert claim.claim and claim.text == (
+        "I am the Seer: I investigated Player10, and Player10 is a WOLF. My other checks: Player6 is a villager. I vote for Player10."
+    )
+
+
+def test_old_seer_claim_wording_when_switched_off(monkeypatch):
+    monkeypatch.setattr("agent.werewolf.config.SEER_CLAIM_NATURAL", False)
+    m = memory(role="seer", day=2, seer={6: "villager", 10: "wolf"})
+    assert run_day(m)[0][0].text == "I'm the seer. Check 1: Player6 villager. Check 2: Player10 WOLF. Vote Player10."
 
 
 def test_seer_with_only_villagers_waits_on_day_one():
@@ -73,7 +81,7 @@ def test_seer_with_only_villagers_waits_on_day_one():
 def test_seer_claim_stays_within_the_word_limit():
     m = memory(role="seer", day=9, seer={s: "villager" for s in range(1, 9)} | {11: "wolf"})
     claim = run_day(m)[0][0]
-    assert len(claim.text.split()) <= MAX_WORDS and "Player11 WOLF" in claim.text
+    assert len(claim.text.split()) <= MAX_WORDS and "Player11 is a WOLF" in claim.text
 
 
 def test_replies_once_when_accused_then_stops():

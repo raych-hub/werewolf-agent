@@ -354,6 +354,8 @@ def _claim_draft(memory: GameMemory, a: Assessment) -> Draft:
 
 
 def _claim_text(memory: GameMemory, target: int | None) -> str:
+    if config.SEER_CLAIM_NATURAL:
+        return _natural_claim_text(memory, target)
     p = memory.label
     results = list(memory.seer_results.items())
     parts = [f"Check {i + 1}: {p(s)} {'WOLF' if r == WOLF else 'villager'}." for i, (s, r) in enumerate(results)]
@@ -363,6 +365,27 @@ def _claim_text(memory: GameMemory, target: int | None) -> str:
         parts.pop(0)  # keep the newest results when the list gets long
         text = "I'm the seer. " + " ".join(parts) + tail
     return text
+
+
+def _natural_claim_text(memory: GameMemory, target: int | None) -> str:
+    """One check told as a report (the wolf we vote for, else the newest check), then the other checks, newest kept
+    when the message runs long."""
+    p = memory.label
+
+    def verdict(seat: int) -> str:
+        return f"{p(seat)} is a WOLF" if memory.seer_results[seat] == WOLF else f"{p(seat)} is a villager"
+
+    results = list(memory.seer_results)
+    lead = target if target is not None else results[-1]
+    head = f"I am the Seer: I investigated {p(lead)}, and {verdict(lead)}."
+    tail = f" I vote for {p(target)}." if target is not None else ""
+    others = [s for s in results if s != lead]
+    while True:
+        middle = f" My other checks: {', '.join(verdict(s) for s in others)}." if others else ""
+        text = head + middle + tail
+        if len(text.split()) <= config.OUR_MAX_WORDS or not others:
+            return text
+        others.pop(0)  # keep the newest results
 
 
 def _wolf_opens_late(memory: GameMemory) -> bool:
