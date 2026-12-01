@@ -28,7 +28,10 @@ def assess(memory: GameMemory) -> Assessment:
     talk = read_table(memory)
     status = claim_statuses(memory, talk)
     trusted = trusted_results(memory, talk, status)
-    return Assessment(talk, status, trusted, suspicion_scores(memory, talk, status, trusted))
+    result = Assessment(talk, status, trusted, suspicion_scores(memory, talk, status, trusted))
+    if memory.vote_model is not None:
+        memory.vote_model.update(memory, result)
+    return result
 
 
 def seer_is_dead(memory: GameMemory) -> bool:
@@ -153,6 +156,22 @@ def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str]
         for victim in night_victims:
             if talk.accusations.get(victim, {}).get(seat, 0) >= 2:
                 score += w["killed_accuser"]
+        # Revisit who benefited after roles are public. Avoid double counting
+        # repeated defenses or multiple redirects away from the same player.
+        protected = {s for actor, s in talk.defenses if actor == seat}
+        protected.update(s for actor, s, _ in talk.redirects if actor == seat)
+        score += min(0.9, 0.45 * sum(revealed.get(s) == WOLF for s in protected))
+        changes = 0
+        for day in memory.votes:
+            announced = talk.commitments.get((day.day, seat), [])
+            actual = day.votes.get(seat)
+            if not announced or seat not in day.votes:
+                continue
+            if revealed.get(announced[-1]) == WOLF and actual != announced[-1]:
+                changes += 1
+            elif len(announced) > 1 and revealed.get(announced[0]) == WOLF and actual == announced[-1] and revealed.get(actual) != WOLF:
+                changes += 1
+        score += min(0.8, 0.4 * changes)
         scores[seat] = max(score, 0.01)
     return scores
 
@@ -175,6 +194,11 @@ def kill_scores(memory: GameMemory, assessment: Assessment, targets: list[int]) 
             score += k["contested_seer_claim"]
         score += k["voted_against_wolf"] * sum(1 for day in memory.votes if day.votes.get(seat) in wolves)
         score += k["accused_us"] * min(2.0, sum(talk.accusations.get(seat, {}).get(w, 0) for w in us) / 2)
+        target = talk.commitments.get((memory.day, seat), [])
+        if target and target[-1] in wolves:
+            followers = sum(day == memory.day and voter != seat and voter not in us and picks[-1] == target[-1]
+                            for (day, voter), picks in talk.commitments.items())
+            score += 0.5 * min(2, followers)
         if most_talk:
             score += k["discussion_leader"] * talk.speakers_today.get(seat, 0) / most_talk
         if most_heat:

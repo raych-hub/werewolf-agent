@@ -145,3 +145,21 @@ A change that is neutral on the default mix but clearly better on starter-heavy 
 - Prefer simple, explainable rules over finely tuned weights; the bots are guesses.
 - Tune on seeds 1–3; confirm the final version once on a held-out seed (9) before the freeze.
 - When real Testing-page logs and simulator results disagree, trust the platform and fix the bot.
+
+## Training the village vote policy
+
+Run `python -m werewolf_sim.train --games 400 --seed 17` from the repository root to replace the bundled model. Use `--output PATH` to train a separate candidate. Training starts from empty counts. Each four-game cycle uses one table of twelve learning agents and three tables with three learning seats against default, starter, and hostile bots. Every seat sees the same observations it would get in play.
+
+The agent updates per-seat wolf, seer, and villager estimates from its game memory. Wolf odds use suspicion and the revealed voting record of players making accusations. Unverified claims supply soft evidence. These heuristic probabilities sum to the estimated remaining role counts and have not been calibrated on real matches.
+
+When village voting strategies first disagree, a contextual bandit selects the existing rule, the highest estimated wolf probability, or the seat with the most public support. It conditions on observed accusations, competing claims, and manipulation signals, and keeps its strategy for the game. Existing confirmed-target and public-commitment rules still apply. During training the agent explores on 35% of choices and updates the chosen strategy with the terminal village win or loss. At runtime it reads the saved counts and chooses the highest smoothed win rate. Wolf tactics and message wording remain scripted.
+
+Before any public votes or deaths, the village vote policy caps the support a target can receive from chat and ignores explicit agreement and hedged guesses. The standard, record, and consensus strategies all use this opening limit. Once public results are available, the model uses the revealed voting record to weigh accusers again. The original rules for seer results and public vote commitments still apply.
+
+In 360 paired simulations, the revised opening hit a wolf with 34 of 92 day-one votes against hostile bots, up from 18 of 92. The total tournament score was 244 points versus 245 for the old policy. Replaying the revised opening with the separate 600-game candidate produced identical outcomes to the bundled model on these deals.
+
+For tournament play, villagers let the seer choose when to reveal. A routine request to reveal can draw wolf attention to the player who asks and can encourage an early claim. On 660 fresh paired deals, removing the prompt raised the score from 405 to 419 points and reduced night eliminations of our village-side agent from 424 to 381. These results are against scripted opponents, whose night targeting can react to the word “seer.”
+
+The agent asks for a first and second voting choice before naming an opening suspect. It can also ask the table to compare two close candidates or explain what a failed elimination would make it revisit. It records explicit public commitments and checks them against the final ballots. Once a wolf's role is revealed, defending that player, redirecting suspicion away from them, or backing off a promised vote against them adds limited suspicion. The platform exposes final ballots, so changes in announced preferences come from discussion.
+
+When the village leads by one or two players, close decisions favor the suspect with more explicit voting commitments. Known wolf results remain the first priority. Wolves weigh players who draw public support for votes against the pack as night targets and avoid sacrificing a teammate when a wrong village elimination could give the pack the win.

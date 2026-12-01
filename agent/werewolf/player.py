@@ -25,6 +25,7 @@ from typing import Any
 from altruagent import SendMessage, TERMINATE_MESSAGING, WithReasoning
 
 from . import config, policies
+from .model import VoteModel
 from .messages import Speech, leak_check, plan_message, record_sent
 from .scoring import assess
 from .gamelog import GameLog, NullLog
@@ -40,8 +41,8 @@ PUBLIC_SUMMARY = {
 
 
 class WerewolfAgent:
-    def __init__(self, *, log: bool | None = None, pauses: bool | None = None) -> None:
-        self.memory = GameMemory()
+    def __init__(self, *, log: bool | None = None, pauses: bool | None = None, vote_model: VoteModel | None = None) -> None:
+        self.memory = GameMemory(vote_model=vote_model if vote_model is not None else VoteModel())
         self.speech = Speech()
         if log is None:
             log = os.environ.get("WEREWOLF_LOG", "1") != "0"
@@ -104,6 +105,8 @@ class WerewolfAgent:
         except Exception as exc:  # noqa: BLE001 - see module docstring
             self._record_error("choose_message", exc, context)
             decision = TERMINATE_MESSAGING
+        if decision is TERMINATE_MESSAGING:
+            self.speech.ended = True
         self._logger(context).write(
             "message",
             day=self.memory.day,

@@ -24,6 +24,7 @@ from typing import Any
 from . import config
 from .listening import _SUSPECT, _VOTE_FOR, _norm
 from .memory import SEER, WOLF, GameMemory, abstain_action, target_seat
+from .model import village_vote_support
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, Assessment, assess, kill_scores
 
 
@@ -97,7 +98,7 @@ def claimants_naming_us(memory: GameMemory, a: Assessment) -> list[int]:
 
 def bus_target(memory: GameMemory, seats: list[int]) -> int | None:
     """A living fellow wolf that at least WOLF_BUS_SHARE of the living non-wolves publicly accuse today, or None."""
-    if not config.WOLF_BUS_ALLY or memory.role != WOLF:
+    if not config.WOLF_BUS_ALLY or memory.role != WOLF or memory.margin <= 2:
         return None
     others = {s for s in memory.alive if s != memory.my_seat and s not in memory.allies}
     if not others:
@@ -162,13 +163,27 @@ def should_abstain(memory: GameMemory, a: Assessment) -> bool:
 
 def village_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:
     known_wolves = [s for s in seats if a.trusted.get(s) == WOLF or memory.known_role(s) == WOLF]
+    if memory.margin <= 2:
+        support = {s: 0 for s in seats}
+        for (day, voter), picks in a.talk.commitments.items():
+            if day == memory.day and voter in memory.alive and voter != memory.my_seat and picks[-1] in support:
+                support[picks[-1]] += 1
+        contenders = known_wolves or _vote_candidates(a, seats)
+        top = max(a.suspicion.get(s, 0) for s in contenders)
+        close = [s for s in contenders if a.suspicion.get(s, 0) >= top * (1 - config.CLOSE_CALL)]
+        return max(close, key=lambda s: (support[s], a.suspicion.get(s, 0), memory.tiebreak(s)))
     if known_wolves:
         return max(known_wolves, key=lambda s: (a.talk.heat_today.get(s, 0), memory.tiebreak(s)))
     candidates = _vote_candidates(a, seats)
     top = max(a.suspicion.get(s, 0) for s in candidates)
     close = [s for s in candidates if a.suspicion.get(s, 0) >= top * (1 - config.CLOSE_CALL)]
-    # Among close calls, back the seat the table already names; then the lower seat.
-    return max(close, key=lambda s: (a.talk.heat_today.get(s, 0), a.suspicion.get(s, 0), memory.tiebreak(s)))
+    support = village_vote_support(memory, a)
+    standard = max(close, key=lambda s: (support.get(s, 0), a.suspicion.get(s, 0), memory.tiebreak(s)))
+    model = memory.vote_model
+    eligible = [s for s in candidates if memory.known_role(s) is None]
+    if model is not None and standard in eligible and all(s in model.beliefs for s in eligible):
+        return model.vote(memory, a, eligible, standard)
+    return standard
 
 
 def wolf_vote_target(memory: GameMemory, a: Assessment, seats: list[int]) -> int:

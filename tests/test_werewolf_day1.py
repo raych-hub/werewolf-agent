@@ -59,10 +59,10 @@ def test_claim_text_does_not_say_night():
     assert draft is not None and "Night" not in draft.text and "Player10 is a WOLF" in draft.text
 
 
-def test_villager_asks_the_seer_to_share_from_day_two_when_nobody_has_claimed():
+def test_villager_does_not_prompt_a_seer_claim_when_nobody_has_claimed():
     m = memory(day=2, dead={11: ("villager", "night_kill", 2)})
     draft = plan_message(m, assess(m), Speech())
-    assert draft is not None and "Seer, if you have a result, share it now." in draft.text
+    assert draft is not None and "share it now" not in draft.text
     assert len(draft.text.split()) <= 40
 
 

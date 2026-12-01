@@ -19,7 +19,10 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .model import VoteModel
 
 from . import config
 
@@ -83,6 +86,8 @@ class GameMemory:
     parse_problems: set[str] = field(default_factory=set)
     salt: str = ""  # the game's session id: seeds the tie-breaks
     _seen_seqs: set[int] = field(default_factory=set)
+
+    vote_model: VoteModel | None = field(default=None, repr=False, compare=False)
 
     # ------------------------------------------------------------------ update
 

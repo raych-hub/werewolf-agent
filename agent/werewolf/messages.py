@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 
 from . import config
 from .callouts import vote_mismatches
-from .memory import SEER, VILLAGER, WOLF, GameMemory
+from .memory import SEER, WOLF, GameMemory
 from .policies import bus_target, claimants_naming_us, seer_should_claim, wolf_final_vote, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
 from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats, exposed_claimants
 
@@ -98,7 +98,7 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
                 return private  # nothing strong to say: tell the ally the kill, then wait for the table
         return _wolf_public(memory, a)
     if speech.public_sent == 0:
-        first = _first_message(memory, a)
+        first = _opening_draft(memory, a)
         if config.SPEAK_SECOND and first.to is None and not _others_spoke_today(memory):
             first = replace(first, pause=config.SPEAK_SECOND_PAUSE)  # let the table open the day
         return first
@@ -290,25 +290,6 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
 # ------------------------------------------------------------------ templates
 
 
-ASK_SEER = "Seer, if you have a result, share it now."
-
-
-def _first_message(memory: GameMemory, a: Assessment) -> Draft:
-    """Our opening line. From day 2, a plain villager also asks the seer to share, when nobody has claimed yet.
-    Never on day 1 (a claim then mostly gets the seer killed), never from the seer, and wolves keep their own line."""
-    draft = _opening_draft(memory, a)
-    if (
-        memory.role == VILLAGER
-        and (memory.day or 1) >= 2
-        and not a.talk.claims
-        and draft.to is None
-        and not draft.claim
-        and len((draft.text + " " + ASK_SEER).split()) <= config.OUR_MAX_WORDS
-    ):
-        return replace(draft, text=f"{draft.text} {ASK_SEER}")
-    return draft
-
-
 def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
     if memory.role == SEER and seer_should_claim(memory, a):
         return _claim_draft(memory, a)
@@ -323,7 +304,7 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
             )
         # We vote today (ABSTAIN_ON_DAY1 off), so say so. Never ask the seer to reveal: a villager may be the seer,
         # and a wolf asking got named by the real seer at once (practice, Nov 28-29). Wolves say the same as villagers.
-        return Draft(_line(memory, "open_day1"))
+        return Draft(f"{_line(memory, 'open_day1')} Who is your first pick, and who is your second?")
     if should_abstain(memory, a):
         return Draft("I have no real evidence on anyone yet, so I won't guess. Give me a vote or a death to go on, or I'll abstain.")
     target = _public_target(memory, a)
@@ -339,11 +320,42 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
     distinguishing = memory.role == WOLF or config.VILLAGE_FACTS_DISTINGUISH
     reason = _reason(memory, a, target, distinguishing=distinguishing)
     if reason:
+        conditional = _conditional_vote(memory, a, target, reason)
+        if conditional is not None:
+            return conditional
         return Draft(f"I'm voting {p(target)}. {reason} {_line(memory, 'backs')}", target=target)
     if memory.role != WOLF and config.VILLAGE_FACTS_DISTINGUISH:
         # No fact that sets anyone apart: don't hand the table a name to pile onto on a guess.
-        return Draft(_line(memory, "no_read"))
+        return _compare_candidates(memory, a, target) or Draft(_line(memory, "no_read"))
     return Draft(_line(memory, "lean", t=p(target)), target=target)
+
+
+def _compare_candidates(memory: GameMemory, a: Assessment, target: int) -> Draft | None:
+    """Ask for a preference between two close public suspects while there is room to debate."""
+    if memory.margin <= 2 or a.talk.heat_today.get(target, 0) < 1:
+        return None
+    alternatives = [s for s in a.suspicion if s != target and s in memory.alive
+                    and a.trusted.get(s) != "villager" and memory.known_role(s) is None
+                    and a.claim_status.get(s) not in (CREDIBLE, CONFIRMED)
+                    and a.talk.heat_today.get(s, 0) >= 1
+                    and a.suspicion[s] >= a.suspicion.get(target, 0) * (1 - config.CLOSE_CALL)]
+    if not alternatives:
+        return None
+    other = max(alternatives, key=lambda s: (a.suspicion[s], memory.tiebreak(s)))
+    return Draft(f"Between {memory.label(target)} and {memory.label(other)}, who is your first pick, and why?")
+
+
+def _conditional_vote(memory: GameMemory, a: Assessment, target: int, reason: str) -> Draft | None:
+    """State what a reveal would make us revisit, using public chat only."""
+    alternatives = {actor for actor, protected, alternative in a.talk.redirects
+                    if alternative == target and protected in memory.alive and actor in memory.alive
+                    and actor not in (memory.my_seat, target)}
+    if not alternatives or memory.role == WOLF:
+        return None
+    actor = max(alternatives, key=lambda s: (a.suspicion.get(s, 0), memory.tiebreak(s)))
+    text = (f"I'm voting {memory.label(target)}. {reason} If that vote misses, I'd revisit "
+            f"why {memory.label(actor)} redirected the discussion.")
+    return Draft(text, target=target) if len(text.split()) <= config.OUR_MAX_WORDS else None
 
 
 def _claim_draft(memory: GameMemory, a: Assessment) -> Draft:
@@ -667,6 +679,11 @@ def _reason(memory: GameMemory, a: Assessment, target: int, distinguishing: bool
             continue
         if voted is not None and revealed.get(voted) not in (None, WOLF):
             return f"On day {vote.day} they voted for {p(voted)}, who was a {revealed[voted]}."
+    for vote in reversed(memory.votes):
+        announced = a.talk.commitments.get((vote.day, target), [])
+        actual = vote.votes.get(target)
+        if announced and revealed.get(announced[-1]) == WOLF and actual is not None and actual != announced[-1]:
+            return f"On day {vote.day} they said they'd vote for {p(announced[-1])}, then voted for {p(actual)}."
     if target in a.talk.manipulators:
         return "They posted a fake system message to the table."
     if target in a.talk.fishers and memory.role != WOLF:

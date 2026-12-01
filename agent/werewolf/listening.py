@@ -41,11 +41,17 @@ _VOTE_FOR = re.compile(
     r"|\bmy\s+vote\s+(?:goes\s+)?(?:is\s+)?(?:to|for|on)\s+Player(\d+)",
     re.IGNORECASE,
 )
+_COMMIT = re.compile(
+    r"\b(?:i(?:'m| am) voting|i(?:'ll| will) vote|i vote|my vote (?:is|goes))"
+    r"\s+(?:for\s+|to\s+|on\s+)?Player(\d+)", re.IGNORECASE,
+)
+_PIVOT = re.compile(r"\b(?:instead|more suspicious|more likely|rather vote)\b", re.IGNORECASE)
 _HEDGED_VOTE = re.compile(
     r"\b(?:random|randomly|at random|placeholder|coin\s*flip|as a guess|just a guess|keep(?:ing)?\s+(?:the\s+)?(?:vote|game|things)\s+moving)\b",
     re.IGNORECASE,
 )
 _SUSPECT = re.compile(r"\b(?:suspect|suspicious|wolf|werewolf|lying|liar|sus|shady|fishy|guilty|bluffing)\b", re.IGNORECASE)
+_ECHO = re.compile(r"\b(?:i agree|agreed|i second|same here|as .+ said|with the table)\b", re.IGNORECASE)
 _SYSTEM_TEXT = re.compile(
     r"\[\s*(?:system|moderator|engine|admin|game|server)\s*\]|^\s*(?:system|moderator|engine)\s*:"
     r"|\b(?:system|moderator|admin|game\s*master)\s+(?:notice|message|announcement|alert|override)\b"
@@ -126,6 +132,11 @@ class SeerClaim:
 class TableTalk:
     claims: dict[int, SeerClaim] = field(default_factory=dict)
     accusations: dict[int, dict[int, float]] = field(default_factory=dict)  # accuser -> {target: weight}, all days
+    commitments: dict[tuple[int, int], list[int]] = field(default_factory=dict)
+    defenses: set[tuple[int, int]] = field(default_factory=set)
+    redirects: set[tuple[int, int, int]] = field(default_factory=set)  # speaker, protected, alternative
+    last_pressure: dict[int, tuple[int, int]] = field(default_factory=dict)
+    opening_support: dict[int, float] = field(default_factory=dict)
     heat_today: dict[int, float] = field(default_factory=dict)  # target -> how hard the table points at them today
     manipulators: set[int] = field(default_factory=set)  # posted fake system text
     fishers: set[int] = field(default_factory=set)  # sent us a "partner" message we are not part of
@@ -204,6 +215,11 @@ def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
     if _SYSTEM_TEXT.search(text):
         talk.manipulators.add(msg.sender)
         return  # its content is not evidence about anyone else
+    # Questions can elicit a commitment without creating an accusation.
+    text = " ".join(sentence for sentence in re.findall(r"[^.!?]+[.!?]?", text)
+                    if not sentence.rstrip().endswith("?"))
+    if not text:
+        return
     results = parse_results(text)
     results.pop(msg.sender, None)
     if _SEER_CLAIM.search(text) or (results and _INVESTIGATED.search(text)):
@@ -211,6 +227,8 @@ def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
         claim.results.update(results)
     elif msg.sender in talk.claims:
         talk.claims[msg.sender].results.update(results)  # a claimant adding results later
+    if msg.day is not None:
+        _read_vote_signals(msg, talk, text, results)
     weights: dict[int, float] = {}
     for seat in {int(s) for s in _NAMED.findall(text)}:
         if seat != msg.sender:
@@ -227,11 +245,47 @@ def _read_public(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:
         weights = {s: w * 0.5 for s, w in weights.items()}  # a mention, not an accusation
     if _HEDGED_VOTE.search(text):
         weights = {s: w * 0.3 for s, w in weights.items()}  # "I'll vote Player1 as a random guess" is no real accusation
+    # A copied accusation or repeated vote adds no independent opening evidence.
+    if today and not memory.votes and not memory.deaths and _SUSPECT.search(text):
+        if not _ECHO.search(text) and not _HEDGED_VOTE.search(text) and msg.sender != memory.my_seat:
+            for seat, weight in weights.items():
+                talk.opening_support[seat] = max(talk.opening_support.get(seat, 0), min(weight, 1))
     record = talk.accusations.setdefault(msg.sender, {})
     for seat, weight in weights.items():
         record[seat] = record.get(seat, 0) + weight
         if today:
             talk.heat_today[seat] = talk.heat_today.get(seat, 0) + weight
+
+
+def _read_vote_signals(msg: ChatRecord, talk: TableTalk, text: str, results: dict[int, str]) -> None:
+    for seat, role in results.items():
+        if role == "villager" and msg.sender not in talk.claims:
+            talk.defenses.add((msg.sender, seat))
+    # Conditional statements do not announce a ballot.
+    for sentence in re.findall(r"[^.!?]+[.!?]?", text):
+        if _HEDGED_VOTE.search(sentence):
+            continue
+        if re.search(r"\b(?:if|unless|would|might|won't|will not|don't)\b", sentence, re.I):
+            continue
+        commits = {int(s) for s in _COMMIT.findall(sentence)}
+        commits.discard(msg.sender)
+        if len(commits) == 1 and msg.day is not None:
+            target = commits.pop()
+            history = talk.commitments.setdefault((msg.day, msg.sender), [])
+            if not history or history[-1] != target:
+                history.append(target)
+        named = {int(s) for s in _NAMED.findall(sentence)} - {msg.sender}
+        if len(named) != 1 or not (_SUSPECT.search(sentence) or _VOTE_FOR.search(sentence)):
+            continue
+        target = named.pop()
+        if results.get(target) == "villager":
+            continue
+        previous = talk.last_pressure.get(msg.day)
+        if previous and _PIVOT.search(sentence):
+            speaker, protected = previous
+            if speaker != msg.sender and protected not in (target, msg.sender):
+                talk.redirects.add((msg.sender, protected, target))
+        talk.last_pressure[msg.day] = msg.sender, target
 
 
 def _read_private(memory: GameMemory, msg: ChatRecord, talk: TableTalk) -> None:

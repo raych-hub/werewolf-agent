@@ -135,3 +135,13 @@ def test_strong_day1_opening_says_we_will_vote():
     decision = _validate_message_decision(WerewolfAgent(log=False).choose_message(state, context(state)))
     assert isinstance(decision, SendMessage) and decision.recipients == []
     assert "abstain" not in decision.content.lower() and "I'm voting today" in decision.content
+
+
+def test_blocked_chat_ends_turn_until_next_day(monkeypatch):
+    state = load("strong_villager_day1_discussion")
+    agent = WerewolfAgent(log=False, pauses=False)
+    with monkeypatch.context() as patch:
+        patch.setattr("agent.werewolf.player.leak_check", lambda *_: "blocked")
+        assert agent.choose_message(state, context(state)) is TERMINATE_MESSAGING
+    assert agent.choose_message(state, context(state)) is TERMINATE_MESSAGING
+    assert not agent.errors

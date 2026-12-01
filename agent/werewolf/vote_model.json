@@ -1,0 +1,35 @@
+{
+  "games": 400,
+  "seed": 17,
+  "values": {
+    "accusing": {
+      "consensus": [
+        300,
+        111
+      ],
+      "record": [
+        157,
+        73
+      ],
+      "standard": [
+        73,
+        29
+      ]
+    },
+    "disputed": {
+      "consensus": [
+        28,
+        4
+      ],
+      "record": [
+        97,
+        34
+      ],
+      "standard": [
+        47,
+        13
+      ]
+    }
+  },
+  "version": 1
+}
