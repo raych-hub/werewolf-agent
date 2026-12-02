@@ -45,6 +45,11 @@ SUSPICION = {
     # seat is innocent, but a villager who heard the claim does, so this is weak-to-medium evidence. Added once
     # per cleared seat the player accused.
     "accused_cleared_villager": 0.6,
+    # A lone, uncontested seer claim is probably real (a villager who fakes it gets killed), so the players who
+    # push the table to eliminate that claimant lean wolf. The first to do it counts fully; later ones mostly
+    # follow the crowd, which a self-preserving villager also does. Only with VILLAGE_PUNISH_CLAIM_ATTACKS.
+    "attacked_lone_claimant": 0.8,
+    "followed_attack_on_lone_claimant": 0.3,
     "quiet": 0.0,  # official strategy: don't suspect someone only for being quiet
 }
 # When suspicion is this close to the top score, prefer the seat the table is
@@ -175,6 +180,40 @@ RANDOM_TIEBREAKS = True
 # suspects by seat order, so fellow wolves don't vote and accuse as a pair.
 WOLF_SPLIT_VOTES = True
 WOLF_CROWD_RATIO = 2.0
+
+# Keep the wolf's day vote and night kill apart (practice games, Nov 30): a wolf that votes by day for the player
+# it kills that night gets caught by "On day 1 they voted for Player6, who was a seer". With this on, a wolf never
+# votes for a seat a wolf named privately as tonight's kill, picks its no-heat vote as a villager would (suspicion,
+# not threat), and at night prefers a victim no wolf voted for. WEREWOLF_WOLF_VOTE_AWAY=0 turns it off for A/B tests.
+WOLF_VOTE_AWAY_FROM_KILL = os.environ.get("WEREWOLF_WOLF_VOTE_AWAY", "1") != "0"
+
+# Self-preserving villagers answer an accusation with a fake seer claim that names their accuser (simulator bot
+# self_preserver: our wolf was named in 195 of 203 games and voted out in 179).
+# DEFER: a wolf is never the first to publicly name a seat to vote for; if nobody else has named it today, the
+# message becomes the plain "no read" line (our vote still follows the table). WEREWOLF_WOLF_DEFER picks the mode:
+#   adaptive (default): defer only once the table has shown the self-preserving pattern, a seer claim made right
+#     after the claimant was named or voted on. Simulator A/B (2000 games a table, one seed, noise about
+#     +-0.07): +0.62 wolf points against self-preservers; 0.00, +0.01, -0.04 and -0.01 on the strategist, mixed,
+#     starter and default tables.
+#   1: always defer. +0.69 against self-preservers but -1.02 against the starter strategy, whose bots follow the
+#     first accuser, so it is not the default.
+#   0: never defer (the behaviour before this setting existed).
+WOLF_DEFER_MODE = os.environ.get("WEREWOLF_WOLF_DEFER", "adaptive")
+WOLF_DEFER_ACCUSATION = WOLF_DEFER_MODE in ("1", "adaptive")
+WOLF_DEFER_ADAPTIVE = WOLF_DEFER_MODE == "adaptive"
+# ANSWER_CLAIM: when a seer claim names us, the answer states the checkable fact that the claim came after the
+# claimant was named or voted on (or that two claims cannot both be real), instead of the generic "unproven" line.
+# OFF: the simulator's bots ignore what a message says, so its effect is unmeasured. WEREWOLF_WOLF_ANSWER_CLAIM=1
+# turns it on.
+WOLF_ANSWER_DEFENSIVE_CLAIM = os.environ.get("WEREWOLF_WOLF_ANSWER_CLAIM", "0") == "1"
+
+# Village-side seer-claim handling (villagers only; both OFF until the simulator shows they help).
+# PUNISH_CLAIM_ATTACKS: raise suspicion on whoever publicly attacks the one credible seer claimant (see the
+# SUSPICION weights above). ACK_LONE_CLAIM: on the day a lone credible claim has no wolf result in it, our first
+# villager line says we treat the claim as real unless someone contradicts it and asks who disagrees; it names no
+# seat, so a table that counts every name as an accusation cannot pile onto the claimant or the cleared seat.
+VILLAGE_PUNISH_CLAIM_ATTACKS = os.environ.get("WEREWOLF_VILLAGE_CLAIM_ATTACKS", "0") == "1"
+ACK_LONE_CLAIM = os.environ.get("WEREWOLF_VILLAGE_ACK_CLAIM", "0") == "1"
 
 # Wolf night-kill weights (strategy guide, section 6).
 KILL = {

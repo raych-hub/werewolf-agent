@@ -25,9 +25,10 @@ from dataclasses import dataclass, field, replace
 
 from . import accusation, config, day1
 from .callouts import vote_mismatches
+from .listening import _SEER_CLAIM, _norm
 from .memory import SEER, VILLAGER, WOLF, GameMemory
 from .policies import bus_target, claimants_naming_us, seer_should_claim, wolf_final_vote, should_abstain, village_vote_target, wolf_kill_target, wolf_pick, wolf_ranked_targets
-from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats, exposed_claimants
+from .scoring import CONFIRMED, CONTESTED, CREDIBLE, FALSE, Assessment, cleared_seats, exposed_claimants, lone_credible_claimant
 
 
 @dataclass
@@ -65,6 +66,7 @@ class Speech:
     listened: bool = False  # we have sent today's "still here" line to keep our turn open
     countered: bool = False  # (wolves) we have answered a seer claim that names us
     answered: set[int] = field(default_factory=set)  # accusers we have answered today (accusation.py)
+    acked: bool = False  # (villagers) we have said we treat a lone seer claim as real
 
     def new_day(self, day: int | None) -> None:
         if day != self.day:
@@ -72,6 +74,66 @@ class Speech:
 
 
 def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    draft = _plan_message(memory, a, speech)
+    if draft is not None and memory.role == WOLF and config.WOLF_DEFER_ACCUSATION:
+        draft = _defer_first_accusation(memory, a, draft)
+    return draft
+
+
+def _named_by_others(memory: GameMemory, seat: int) -> bool:
+    """Someone other than us or an ally has already named ``seat`` with an accusing word in public today."""
+    named = re.compile(rf"\bPlayer{seat}\b")
+    ours = set(memory.allies) | {memory.my_seat}
+    return any(
+        m.day == memory.day and not m.recipients and m.sender not in ours and m.sender != seat
+        and named.search(m.content) and _ACCUSING.search(m.content)
+        for m in memory.messages
+    )
+
+
+def _defensive_claim_seen(memory: GameMemory, a: Assessment) -> bool:
+    """Some seer claimant (not us or an ally) claimed only after being named in public or voted on."""
+    return any(
+        c != memory.my_seat and c not in memory.allies and _claim_under_pressure(memory, c) is not None
+        for c in a.talk.claims
+    )
+
+
+def _defer_first_accusation(memory: GameMemory, a: Assessment, draft: Draft) -> Draft:
+    """WOLF_DEFER_ACCUSATION: a wolf is never the first to name a seat to vote for. Whoever we name is the player
+    most likely to answer with a fake seer claim naming us; once the table has named them, we only agree."""
+    if draft.target is None or draft.claim or draft.to is not None or draft.kind in ("counter", "copy"):
+        return draft
+    if _named_by_others(memory, draft.target):
+        return draft
+    if config.WOLF_DEFER_ADAPTIVE and not _defensive_claim_seen(memory, a):
+        return draft  # this table has not shown the self-preserving pattern: speak as before
+    return Draft(_line(memory, "no_read"), pause=draft.pause)
+
+
+def _claim_under_pressure(memory: GameMemory, claimant: int) -> str | None:
+    """The checkable fact that ``claimant`` claimed seer only after being named in public or voted on, or None."""
+    claim_at = None
+    for msg in sorted(memory.messages, key=lambda m: m.seq):
+        if msg.sender == claimant and not msg.recipients and _SEER_CLAIM.search(_norm(msg.content)):
+            claim_at = msg
+            break
+    if claim_at is None:
+        return None
+    p = memory.label
+    named = re.compile(rf"\bPlayer{claimant}\b")
+    for msg in sorted(memory.messages, key=lambda m: m.seq):
+        if msg.seq >= claim_at.seq:
+            break
+        if msg.day == claim_at.day and not msg.recipients and msg.sender != claimant and named.search(msg.content) and _ACCUSING.search(msg.content):
+            return f"{p(claimant)} claimed seer only after {p(msg.sender)} named them. A claim made under accusation proves nothing, so I won't vote on it."
+    for vote in memory.votes:
+        if vote.day == (claim_at.day or 0) - 1 and sum(1 for t in vote.votes.values() if t == claimant) >= 2:
+            return f"{p(claimant)} claimed seer right after getting votes yesterday. A claim made under pressure proves nothing, so I won't vote on it."
+    return None
+
+
+def _plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
     speech.new_day(memory.day)
     if speech.ended or speech.public_sent + len(speech.told_allies) >= config.PLATFORM_MAX_CHATS:
         return None  # a sixth chat in one window is refused
@@ -89,6 +151,11 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
         expose = _expose_message(memory, a, speech)
         if expose is not None:
             return expose
+    if memory.role not in (WOLF, SEER) and config.ACK_LONE_CLAIM and not speech.acked:
+        ack = _ack_lone_claim(memory, a)
+        if ack is not None:
+            speech.acked = True
+            return ack
     if speech.public_sent == 0 and _wolf_opens_late(memory):
         # From day 2 a wolf tells the ally the kill plan first. The runner then waits for the next message,
         # so our public message comes after the table has started talking, not before.
@@ -143,6 +210,17 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
     return None
 
 
+def _ack_lone_claim(memory: GameMemory, a: Assessment) -> Draft | None:
+    """ACK_LONE_CLAIM: on the day one uncontested seer claim appears with no living wolf in it, say we treat it as
+    real and ask who disagrees. A claim that names a wolf already has its own vote line."""
+    claimant = lone_credible_claimant(memory, a.claim_status)
+    if claimant is None or a.talk.claims[claimant].first_day != memory.day:
+        return None
+    if any(r == WOLF and s in memory.alive for s, r in a.talk.claims[claimant].results.items()):
+        return None
+    return Draft("There is one seer claim and nobody has contradicted it, so I'm treating it as real. Anyone who disagrees, say why.", kind="ack")
+
+
 def _counter_seer_claim(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
     """A seer claim names us as a wolf. Medium tables already doubt a day-1 claim ("unfounded", "without proof"), so
     say what they suspect and vote the claimant; a plain "I vote on facts" answer got us voted out."""
@@ -154,6 +232,13 @@ def _counter_seer_claim(memory: GameMemory, a: Assessment, speech: Speech) -> Dr
     p = memory.label
     c = claimants[0]
     if not config.WOLF_COUNTER_VOTES_CLAIMANT:
+        if config.WOLF_ANSWER_DEFENSIVE_CLAIM:
+            live = [s for s in a.talk.claims if s in memory.alive and s != memory.my_seat]
+            fact = _claim_under_pressure(memory, c)
+            if fact is None and len(live) >= 2:
+                fact = f"{p(live[0])} and {p(live[1])} both claim seer. Only one can be real, so I won't vote on either claim."
+            if fact is not None:
+                return Draft(fact, kind="counter")
         return Draft(_line(memory, "counter", c=p(c)), kind="counter")
     if len(claimants) >= 2:
         return Draft(f"Two players now claim seer to name me. Both can't be true. {p(c)} claimed first with no proof. I'm voting {p(c)}.", target=c, kind="counter")

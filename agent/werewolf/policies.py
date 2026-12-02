@@ -188,11 +188,40 @@ def wolf_ranked_targets(memory: GameMemory, a: Assessment, seats: list[int]) -> 
     candidates = [s for s in seats if s not in memory.allies] or seats
     if config.WOLF_NEVER_VOTE_CLAIMANT:
         candidates = [s for s in candidates if s not in a.talk.claims] or candidates
+    if config.WOLF_VOTE_AWAY_FROM_KILL:
+        planned = planned_kills(memory)
+        candidates = [s for s in candidates if s not in planned] or candidates
     heat = a.talk.heat_today
     if any(heat.get(s, 0) > 0 for s in candidates):
         return sorted(candidates, key=lambda s: (heat.get(s, 0), a.suspicion.get(s, 0), memory.tiebreak(s, shared=True)), reverse=True)
+    if config.WOLF_VOTE_AWAY_FROM_KILL:
+        # Nobody is under fire: vote as a villager would. Ranking by threat would put our vote on tonight's victim.
+        return sorted(candidates, key=lambda s: (a.suspicion.get(s, 0), memory.tiebreak(s, shared=True)), reverse=True)
     threats = kill_scores(memory, a, candidates)
     return sorted(candidates, key=lambda s: (threats[s], memory.tiebreak(s, shared=True)), reverse=True)
+
+
+_KILL_NAMED = re.compile(r"\bPlayer(\d+)\b")
+
+
+def planned_kills(memory: GameMemory) -> set[int]:
+    """Living non-wolf seats that we or a fellow wolf named in a private wolf message today (tonight's kill plan)."""
+    if memory.role != WOLF:
+        return set()
+    pack = set(memory.allies) | {memory.my_seat}
+    planned = set()
+    for msg in memory.messages_today():
+        if msg.sender in pack and msg.recipients and all(r in pack for r in msg.recipients):
+            named = [int(s) for s in _KILL_NAMED.findall(msg.content)]
+            if named and named[0] in memory.alive and named[0] not in pack:
+                planned.add(named[0])
+    return planned
+
+
+def wolf_voted_seats(memory: GameMemory) -> set[int]:
+    """Seats any wolf (us or a fellow wolf) has voted for on any day."""
+    pack = set(memory.allies) | {memory.my_seat}
+    return {t for day in memory.votes for voter, t in day.votes.items() if voter in pack and t is not None}
 
 
 def wolf_pick(memory: GameMemory, a: Assessment, ranked: list[int]) -> int:
@@ -268,4 +297,9 @@ def wolf_kill_target(memory: GameMemory, a: Assessment, seats: list[int], plan: 
             return request
     if plan in seats:
         return plan
+    if config.WOLF_VOTE_AWAY_FROM_KILL:
+        # No agreed plan: prefer a victim no wolf voted for, so the kill doesn't point back at our votes.
+        unvoted = [s for s in seats if s not in wolf_voted_seats(memory)]
+        if unvoted:
+            return max(unvoted, key=lambda s: (scores[s], memory.tiebreak(s, shared=True)))
     return best

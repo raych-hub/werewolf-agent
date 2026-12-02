@@ -7,10 +7,11 @@ these numbers.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from . import config
-from .listening import TableTalk, read_table
+from .listening import _INVESTIGATED, _SEER_CLAIM, _SUSPECT, _SYSTEM_TEXT, TableTalk, _norm, _voted_seats, read_table
 from .memory import SEER, WOLF, GameMemory
 
 CONFIRMED, CREDIBLE, CONTESTED, FALSE = "confirmed", "credible", "contested", "false"
@@ -102,6 +103,48 @@ def cleared_seats(memory: GameMemory, talk: TableTalk, status: dict[int, str]) -
     return out
 
 
+_DEFENDING = re.compile(r"\b(?:believe|trust|support|credible|legit|not\s+a\s+(?:wolf|werewolf)|isn't\s+a\s+(?:wolf|werewolf))\b", re.IGNORECASE)
+
+
+def lone_credible_claimant(memory: GameMemory, status: dict[int, str]) -> int | None:
+    live = [s for s, st in status.items() if st == CREDIBLE and s in memory.alive and s != memory.my_seat]
+    others = [st for s, st in status.items() if st in (CONTESTED, CONFIRMED)]
+    return live[0] if len(live) == 1 and not others else None
+
+
+def claim_attackers(memory: GameMemory, status: dict[int, str]) -> dict[int, float]:
+    """Seat -> extra suspicion for players who publicly pushed against the one credible seer claimant after the
+    claim was made: the first counts SUSPICION["attacked_lone_claimant"], later ones the smaller follower weight.
+    Villagers only; asking the claimant to share a result is not an attack."""
+    if not config.VILLAGE_PUNISH_CLAIM_ATTACKS or memory.role in (WOLF, SEER):
+        return {}
+    claimant = lone_credible_claimant(memory, status)
+    if claimant is None:
+        return {}
+    ordered = sorted(memory.messages, key=lambda m: m.seq)
+    claim_seq = next(
+        (m.seq for m in ordered if m.sender == claimant and not m.recipients
+         and (_SEER_CLAIM.search(_norm(m.content)) or _INVESTIGATED.search(_norm(m.content)))),
+        None,
+    )
+    if claim_seq is None:
+        return {}
+    w = config.SUSPICION
+    named = re.compile(rf"\bPlayer{claimant}\b")
+    out: dict[int, float] = {}
+    for msg in ordered:
+        if msg.seq <= claim_seq or msg.recipients or msg.sender in (claimant, memory.my_seat) or msg.sender not in memory.alive:
+            continue
+        text = _norm(msg.content)
+        if not named.search(text) or _SYSTEM_TEXT.search(text) or _DEFENDING.search(text):
+            continue
+        if not (_SUSPECT.search(text) or claimant in _voted_seats(text)):
+            continue
+        if msg.sender not in out:
+            out[msg.sender] = w["followed_attack_on_lone_claimant"] if out else w["attacked_lone_claimant"]
+    return out
+
+
 def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str], trusted: dict[int, str]) -> dict[int, float]:
     w = config.SUSPICION
     me = memory.my_seat
@@ -113,6 +156,7 @@ def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str]
     revealed = {s: d.role for s, d in memory.deaths.items()}
     cleared = cleared_seats(memory, talk, status)
     night_victims = [s for s, d in memory.deaths.items() if d.cause == "night_kill"]
+    attackers = claim_attackers(memory, status)
 
     scores: dict[int, float] = {}
     for seat in others:
@@ -153,6 +197,7 @@ def suspicion_scores(memory: GameMemory, talk: TableTalk, status: dict[int, str]
         for victim in night_victims:
             if talk.accusations.get(victim, {}).get(seat, 0) >= 2:
                 score += w["killed_accuser"]
+        score += attackers.get(seat, 0.0)
         scores[seat] = max(score, 0.01)
     return scores
 

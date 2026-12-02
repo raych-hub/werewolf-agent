@@ -104,6 +104,20 @@ class Report:
                     seer_kills += d["role"] == SEER
         if kills:
             out["| night kills on the seer (games we were a wolf)"] = f"{seer_kills / kills:.0%}"
+        # How often our wolf had voted by day for the player the wolves later killed: the tell vote-history bots catch.
+        ours_kills = voted_victims = 0
+        for rec in self.ours:
+            if rec.role != WOLF:
+                continue
+            game = self.results[rec.game]
+            me = game.names[rec.seat]
+            for d in game.deaths:
+                if d["cause"] != "night_kill":
+                    continue
+                ours_kills += 1
+                voted_victims += any(v["day"] < d["day"] and v["votes"].get(me) == d["player"] for v in game.vote_history)
+        if ours_kills:
+            out["| our wolf had voted for the night victim"] = f"{voted_victims / ours_kills:.0%}"
         return out
 
     def summary_lines(self, label: str = "") -> list[str]:
@@ -133,6 +147,7 @@ def play(
     wolves: int | None = None,
     seers: int = 1,
     mix: list[str] | None = None,
+    our_role: str | None = None,
 ) -> Report:
     mix = list(mix or bots.DEFAULT_MIX)
     wolves = wolves if wolves is not None else config.default_wolf_count(players)
@@ -142,6 +157,14 @@ def play(
         rng = random.Random(game_seed)
         roles = deal_roles(players, wolves, seers, rng)
         ours = set(rng.sample(range(players), our_seats))
+        if our_role:  # swap roles with other seats, so the deal elsewhere is unchanged apart from the swap
+            for seat in sorted(ours):
+                if roles[seat] == our_role:
+                    continue
+                donor = next((s for s in range(players) if s not in ours and roles[s] == our_role), None)
+                if donor is None:
+                    raise ValueError(f"no free {our_role} seat to give our seat {seat}; use fewer --ours or different --wolves/--seers")
+                roles[seat], roles[donor] = roles[donor], roles[seat]
         bot_kinds = [mix[i % len(mix)] for i in range(players - our_seats)]
         rng.shuffle(bot_kinds)
         agents: list[Any] = []

@@ -33,3 +33,4 @@ htmlcov/
 # Werewolf agent: per-game decision logs and simulator output
 logs/
 sim_results/
+logs_no_llm/
