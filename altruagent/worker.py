@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Callable, NamedTuple
 from .client import AltruAgentClient
 from .console import print_line
 from .errors import AuthenticationError, PlatformError, is_transient_error
+from .match_log import MatchLog
 from .mcp_game import MCPGameSession
 from .models import Match
 from .runner import DecisionError, UnsupportedGameFlowError, _is_transient
@@ -310,7 +311,18 @@ def run_tournament_worker(
     label = f"[match {worker_input.game_type or 'unknown'} seat={worker_input.seat_id}]"
     official_factory = official_factory or OfficialAgentClient
     run_game_fn = run_game_fn or partial(run_game, log=lambda message: print_line(f"{label} {message}"))
-    print_line(f"{label} starting (pid={pid})")
+    transcript = MatchLog(
+        worker_input.match_id, worker_input.seat_id, lambda message: print_line(f"{label} {message}")
+    )
+    transcript.write(
+        "worker_started",
+        pid=pid,
+        match_id=worker_input.match_id,
+        seat_id=worker_input.seat_id,
+        game_type=worker_input.game_type,
+        agent=worker_input.agent_spec,
+    )
+    print_line(f"{label} starting (pid={pid}); match log: {transcript.path}")
 
     official = None
     game_client = None
@@ -334,6 +346,7 @@ def run_tournament_worker(
                 break
             except (PlatformError, AuthenticationError) as exc:
                 code = exc.error_code if isinstance(exc, OfficialAgentError) else None
+                transcript.write("grant_error", error_type=type(exc).__name__, error_code=code)
                 if code == "assignment_not_grantable":
                     print_line(f"{label} assignment already ended; nothing to play")
                     return EXIT_SUCCESS
@@ -361,7 +374,8 @@ def run_tournament_worker(
         )
         keeper.start()
         game = _LeaseGuardedGameSession(
-            game_client, lost=keeper.lost, session_id=grant.game_session_id, game_server_url=grant.gameapi_server_url
+            game_client, lost=keeper.lost, transcript=transcript,
+            session_id=grant.game_session_id, game_server_url=grant.gameapi_server_url,
         )
         context = DecisionContext(
             session_id=grant.game_session_id,
@@ -370,17 +384,30 @@ def run_tournament_worker(
             agent_id=grant.agent_id,
             seat_position=grant.seat_position,
         )
+        transcript.write("seat_granted", session_id=context.session_id, seat_position=context.seat_position)
         final_state = run_game_fn(game, context, contestant)
-        print_line(f"{label} {finished_line(final_state, grant.agent_id, grant.seat_position)}")
+        summary = finished_line(final_state, grant.agent_id, grant.seat_position)
+        transcript.write("match_finished", summary=summary)
+        print_line(f"{label} {summary}")
+        if grant.game_type == "werewolf" and game.contacted:
+            # Ask for chat history in case messages arrived between state reads.
+            # The platform may stop serving the seat as soon as the game ends.
+            try:
+                game.get_messages()
+            except Exception:  # The call failure is already in the transcript.
+                pass
         return EXIT_SUCCESS
     except KeyboardInterrupt:
+        transcript.write("worker_interrupted")
         print_line(f"{label} interrupted, stopping")
         return EXIT_SUCCESS
     except SeatLeaseLost:
+        transcript.write("worker_error", error_type="SeatLeaseLost")
         print_line(f"{label} stopped: another runtime now holds this seat")
         return EXIT_SEAT_BUSY
     except Exception as exc:  # noqa: BLE001 - includes contestant factory errors and auth failures
         code = exc.error_code if isinstance(exc, (PlatformError, AuthenticationError)) else None
+        transcript.write("worker_error", error_type=type(exc).__name__, error_code=code)
         if (keeper is not None and keeper.lost.is_set()) or (isinstance(exc, OfficialAgentError) and code == "seat_busy"):
             # Also when a GameAPI re-grant during play answered seat_busy.
             print_line(f"{label} stopped: another runtime now holds this seat")
@@ -407,6 +434,7 @@ def run_tournament_worker(
         print_line(f"{label} unexpected error: {exc!r}")
         return EXIT_UNEXPECTED
     finally:
+        transcript.write("worker_stopped", pid=pid)
         if keeper is not None:
             keeper.stop()
         for client in (game_client, official):
@@ -420,9 +448,10 @@ class _LeaseGuardedGameSession(MCPGameSession):
     lost its seat can't keep acting on it.
     """
 
-    def __init__(self, client, *, lost, **kwargs) -> None:
+    def __init__(self, client, *, lost, transcript: MatchLog, **kwargs) -> None:
         super().__init__(client, **kwargs)
         self._lost = lost
+        self._transcript = transcript
         # True after the first call GameAPI answered: from then on the platform
         # counts this agent as connected to the game.
         self.contacted = False
@@ -432,8 +461,20 @@ class _LeaseGuardedGameSession(MCPGameSession):
             from .official import SeatLeaseLost
 
             raise SeatLeaseLost("Another runtime now holds this seat's execution lease.")
-        answer = super()._call(tool, arguments)
+        self._transcript.write("tool_request", tool=tool, arguments=arguments)
+        try:
+            answer = super()._call(tool, arguments)
+        except Exception as exc:
+            self._transcript.write(
+                "tool_error",
+                tool=tool,
+                error_type=type(exc).__name__,
+                error_code=getattr(exc, "error_code", None),
+                status_code=getattr(exc, "status_code", None),
+            )
+            raise
         self.contacted = True
+        self._transcript.write("tool_response", tool=tool, result=answer)
         return answer
 
 

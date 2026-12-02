@@ -70,10 +70,8 @@ VILLAGE_FACTS_DISTINGUISH = True
 # guess, not a check result. Medium agents phrase their checks that way; reading the guess as a result made us vote
 # out villagers and call a real seer's claim false (games 7ce84b9b, 395f94ed).
 SEER_GUESS_IS_NOT_A_RESULT = True
-# Our fixed lines (day-1 opening, listening, plain defence, "no clear read", counter) came out word for word in
-# every game, and a Strong agent quoted our opening back at us (practice, Nov 29). ON: each line has a few short
-# wordings, picked per game and day from the session id, so every wolf and villager still sounds alike. OFF: the
-# original wording.
+# ON: fixed lines use short variants selected by session, day, and seat. The choice does not depend on role.
+# OFF: use the original wording.
 VARY_LINES = True
 # How our seer words a claim. ON: like the reference seers, "I am the Seer: I investigated Player1, and Player1 is a
 # WOLF. I vote for Player1." In practice (Nov 29-30, Medium) a reference seer's claim in that form drew 5 of 6 votes,

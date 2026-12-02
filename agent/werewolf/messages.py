@@ -60,6 +60,7 @@ class Speech:
     abstained: bool = False  # our opening message told the table we would abstain
     exposed: set[int] = field(default_factory=set)  # claimants we called out for claiming a dead seer's role
     rebutted: bool = False  # we have answered someone who pushed back on abstaining
+    asked_about_abstaining: bool = False
     listened: bool = False  # we have sent today's "still here" line to keep our turn open
     countered: bool = False  # (wolves) we have answered a seer claim that names us
 
@@ -118,7 +119,7 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
             return rebuttal
     if memory.role == SEER and not speech.claimed and seer_should_claim(memory, a):
         return _claim_draft(memory, a)  # something changed since our first message (an accusation, a rival claim)
-    if not speech.replied and _accused_since(memory, a, speech):
+    if not speech.replied and _accuser_of_us(memory, speech) is not None:
         speech.replied = True
         defence = _defense(memory, a, speech)
         if defence is None and config.KEEP_LISTENING:
@@ -131,7 +132,7 @@ def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | N
             return defence
     if config.KEEP_LISTENING and not speech.listened:
         speech.listened = True
-        return _listening_line(memory, speech)
+        return _discussion_update(memory, a, speech) or _listening_line(memory, speech)
     return None
 
 
@@ -162,85 +163,154 @@ def _others_spoke_today(memory: GameMemory) -> bool:
     return any(m.day == memory.day and not m.recipients and m.sender != memory.my_seat and m.content.strip() for m in memory.messages)
 
 
+_PUBLIC_ABSTAIN = re.compile(
+    r"\b(?:I(?:['’]ll| will| plan to)|we should|let['’]s|I suggest (?:we|everyone))\s+abstain\b",
+    re.IGNORECASE,
+)
+
 # Each entry: the original wording first (VARY_LINES off), then the wordings picked from when it is on.
 _LINES: dict[str, tuple[str, list[str]]] = {
     "open_day1": (
-        "No votes or deaths yet, so I'll back the first suspect someone gives a real reason for. I'm voting today. Who has a reason?",
+        "No votes or deaths yet, so I'll back the first suspect someone gives a real reason for. "
+        "I'm voting today. Who has a reason? Who is your first pick, and who is your second?",
         [
-            "No votes or deaths yet. Who has an actual reason to suspect someone?",
-            "Nothing to go on yet. I'll vote today, but I want a real reason first.",
-            "Too early for facts. Has anyone seen something that points somewhere?",
-            "No evidence yet. Give me a reason I can check and I'll vote on it.",
+            "Who would you vote for? Give me one reason.",
+            "Who's your first pick? Who's next?",
+            "What's the best case for a vote so far?",
+            "Who are you leaning toward, and why?",
+            "If you had to vote now, who would it be?",
+            "What's one thing someone said that changed your read?",
+            "Which two players are you weighing?",
+            "What would separate your top two picks?",
+        ],
+    ),
+    "open_on_abstain": (
+        "What would make you vote today?",
+        [
+            "What would make you vote today?",
+            "What would you need to hear before picking someone?",
+            "Before we pass, does anyone have a vote they can explain?",
+            "If we skip today, what do we expect to learn overnight?",
+            "Is there a case you'd vote on today?",
+            "What's your best lead if we do vote?",
+            "What would make waiting the better call?",
+            "If you're sitting out, what would change your mind?",
         ],
     ),
     "listen_target": (
         "Still voting {t} unless someone gives me a better reason.",
         [
-            "Still voting {t} unless someone gives me a better reason.",
-            "I'm still voting {t}. Nothing said so far changes that.",
-            "Still voting {t} unless I hear something concrete.",
+            "Does anyone read that evidence differently?",
+            "What's the best case for a different vote?",
+            "Any new evidence before we vote?",
+            "What would make you change your pick?",
         ],
     ),
     "listen_day1": (
         "Still listening. Who has a reason I can check, beyond someone being quiet?",
         [
-            "Still listening. Who has a reason I can check, beyond someone being quiet?",
-            "Still here. Being quiet isn't evidence; who has something checkable?",
-            "Listening. I want a reason, not just who has talked least.",
+            "I don't have a firm pick yet.",
+            "I'm weighing the reasons so far.",
+            "I'd like one concrete example.",
+            "I'm still open on the vote.",
+            "I'm waiting for a clearer case.",
+            "Still undecided. What stands out?",
+            "No firm read from me yet.",
+            "I'm here. Has anyone changed their pick?",
         ],
     ),
     "listen_later": (
         "Still listening. Point me to a vote or a death, not a feeling.",
         [
-            "Still listening. Point me to a vote or a death, not a feeling.",
-            "Still here. The votes and deaths are the evidence; who reads them differently?",
-            "Listening. Show me a vote or a death that points somewhere.",
+            "Which vote stands out to you?",
+            "Did the reveal change anyone's read?",
+            "Which ballot should we look at again?",
+            "What changed since the last vote?",
         ],
     ),
     "defense": (
         "{to}I've said where I stand: {stance}. Name one vote or claim of mine that's wrong.",
         [
-            "{to}I've said where I stand: {stance}. Name one vote or claim of mine that's wrong.",
-            "{to}my position is clear: {stance}. Which of my votes looks wrong to you?",
-            "{to}that's not evidence. {Stance}. Point to something I actually did.",
+            "{to}which vote or comment of mine concerns you?",
+            "{to}what did I say that made you think that?",
+            "{to}what's your strongest reason for voting me?",
+            "{to}can you point to something I did?",
         ],
     ),
     "no_read": (
         "No clear read yet. I will vote for whoever the facts point to; give me a vote or a death, not a feeling.",
         [
-            "No clear read yet. I will vote for whoever the facts point to; give me a vote or a death, not a feeling.",
-            "No clear read yet. Show me a vote or a death that points somewhere.",
-            "Nothing sets anyone apart yet. I'll follow the facts, not the loudest voice.",
+            "I'm undecided. Which vote would you revisit?",
+            "I don't have a strong pick yet.",
+            "Has the last reveal changed anyone's pick?",
+            "No clear lead. Which ballot looks off?",
         ],
     ),
     "lean": (
         "Few facts so far. I lean {t}; tell me why not.",
         [
-            "Few facts so far. I lean {t}; tell me why not.",
-            "Thin evidence today. I lean {t}. Change my mind.",
-            "Not much to go on. My lean is {t}; tell me why not.",
+            "I lean {t}. What am I missing?",
+            "My tentative pick is {t}.",
+            "I'd lean {t} for now. Any objections?",
+            "{t} is my lean. I'm open to a better case.",
         ],
     ),
     "backs": ("Who backs this?", ["Who backs this?", "Who agrees?", "Anyone see it differently?"]),
     "counter": (
         "{c}'s seer claim is unproven. A wolf would fake a seer claim to get a villager voted out. Don't vote on a claim nobody can check.",
         [
-            "{c}'s seer claim is unproven. A wolf would fake a seer claim to get a villager voted out. Don't vote on a claim nobody can check.",
-            "{c}'s seer claim can't be checked. Fake seer claims are how wolves get villagers voted out. Don't vote on it.",
-            "Anyone can claim seer. {c} has no proof, and a wolf would say exactly this to get a villager voted out.",
+            "{c} named me. What else supports that vote?",
+            "I dispute {c}'s check. What in the discussion points to me?",
+            "{c}'s claim names me. I'd like to hear another reason for that vote.",
         ],
     ),
 }
 
 
-def _line(memory: GameMemory, key: str, **fields: str) -> str:
-    """One wording of a fixed line: the same all game day for one key, different between games (VARY_LINES)."""
-    original, variants = _LINES[key]
-    text = original
+def _wording(memory: GameMemory, key: str, original: str, variants: list[str]) -> str:
+    """Choose stable wording by match, day, line, and seat, independent of role."""
     if config.VARY_LINES and variants:
         digest = hashlib.sha256(f"{memory.salt}|{memory.day}|{key}".encode()).digest()
-        text = variants[digest[0] % len(variants)]
-    return text.format(**fields)
+        return variants[(digest[0] + (memory.my_seat or 0)) % len(variants)]
+    return original
+
+
+def _line(memory: GameMemory, key: str, **fields: str) -> str:
+    return _wording(memory, key, *_LINES[key]).format(**fields)
+
+
+def _fact_vote(memory: GameMemory, target: int, reason: str) -> str:
+    player = memory.label(target)
+    return _wording(memory, "fact_vote", f"I'm voting {player}. {reason} {_line(memory, 'backs')}", [
+        f"My vote is on {player}. {reason}",
+        f"I'll vote for {player}. {reason}",
+        f"I'm voting {player}. {reason}",
+        f"I vote for {player}. {reason}",
+    ])
+
+
+def _abstention_question(memory: GameMemory, a: Assessment) -> Draft | None:
+    if any(
+        msg.day == memory.day and not msg.recipients and msg.sender != memory.my_seat
+        and msg.sender not in a.talk.manipulators and _PUBLIC_ABSTAIN.search(msg.content)
+        for msg in memory.messages
+    ):
+        return Draft(_line(memory, "open_on_abstain"), kind="abstention_question")
+    return None
+
+
+def _discussion_update(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
+    """Use the next state to answer a public development the opening missed."""
+    if speech.public_target is not None or speech.abstained or not _others_spoke_today(memory):
+        return None
+    target = None if should_abstain(memory, a) else _public_target(memory, a)
+    if target is not None:
+        evidence = _public_vote_evidence(memory, a, target)
+        if evidence is not None:
+            return evidence
+    if not speech.asked_about_abstaining and not memory.votes and not memory.deaths:
+        return _abstention_question(memory, a)
+    return None
 
 
 def _listening_line(memory: GameMemory, speech: Speech) -> Draft:
@@ -262,7 +332,7 @@ def _plain_defense(memory: GameMemory, speech: Speech) -> Draft:
     target = speech.public_target
     stance = f"I'm voting {p(target)}" if target is not None and target in memory.alive else "I vote on facts, not on who talks most"
     to = f"{p(accuser)}, " if accuser is not None else ""
-    text = _line(memory, "defense", to=to, stance=stance, Stance=stance[0].upper() + stance[1:])
+    text = _line(memory, "defense", to=to, stance=stance)
     return Draft(text[0].upper() + text[1:], kind="defense")
 
 
@@ -277,6 +347,8 @@ def record_sent(memory: GameMemory, speech: Speech, draft: Draft) -> None:
             speech.switched += 1
         if draft.kind == "abstain":
             speech.abstained = True
+        if draft.kind == "abstention_question":
+            speech.asked_about_abstaining = True
         if draft.kind == "expose" and draft.target is not None:
             speech.exposed.add(draft.target)
         if draft.kind in ("fact", "callout") and speech.accused is None:
@@ -302,20 +374,30 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
                 "I'll abstain today rather than vote on a guess. I suggest everyone does the same.",
                 kind="abstain",
             )
-        # We vote today (ABSTAIN_ON_DAY1 off), so say so. Never ask the seer to reveal: a villager may be the seer,
-        # and a wolf asking got named by the real seer at once (practice, Nov 28-29). Wolves say the same as villagers.
-        return Draft(f"{_line(memory, 'open_day1')} Who is your first pick, and who is your second?")
+        return _abstention_question(memory, a) or Draft(_line(memory, "open_day1"))
     if should_abstain(memory, a):
         return Draft("I have no real evidence on anyone yet, so I won't guess. Give me a vote or a death to go on, or I'll abstain.")
     target = _public_target(memory, a)
     if target is None:
         return Draft(_line(memory, "no_read"))
+    evidence = _public_vote_evidence(memory, a, target)
+    if evidence is not None:
+        return evidence
+    if memory.role != WOLF and config.VILLAGE_FACTS_DISTINGUISH:
+        # No fact that sets anyone apart: don't hand the table a name to pile onto on a guess.
+        return _compare_candidates(memory, a, target) or Draft(_line(memory, "no_read"))
+    return Draft(_line(memory, "lean", t=memory.label(target)), target=target)
+
+
+def _public_vote_evidence(memory: GameMemory, a: Assessment, target: int) -> Draft | None:
     p = memory.label
     contested = [s for s, st in a.claim_status.items() if st == CONTESTED and s in memory.alive]
     if len(contested) >= 2 and target in contested:
         return Draft(f"Two seer claims means one is a wolf. {p(target)}'s results fit the deaths worse. I'm voting {p(target)}.", target=target)
     claimant = _trusted_claimant_naming(memory, a, target)
     if claimant is not None:
+        if config.VARY_LINES:
+            return Draft(f"{p(claimant)} named {p(target)} in a seer claim. I'm voting {p(target)}.", target=target)
         return Draft(f"{p(claimant)}'s seer claim fits the votes so far. I'm voting {p(target)}, their wolf result.", target=target)
     distinguishing = memory.role == WOLF or config.VILLAGE_FACTS_DISTINGUISH
     reason = _reason(memory, a, target, distinguishing=distinguishing)
@@ -323,11 +405,8 @@ def _opening_draft(memory: GameMemory, a: Assessment) -> Draft:
         conditional = _conditional_vote(memory, a, target, reason)
         if conditional is not None:
             return conditional
-        return Draft(f"I'm voting {p(target)}. {reason} {_line(memory, 'backs')}", target=target)
-    if memory.role != WOLF and config.VILLAGE_FACTS_DISTINGUISH:
-        # No fact that sets anyone apart: don't hand the table a name to pile onto on a guess.
-        return _compare_candidates(memory, a, target) or Draft(_line(memory, "no_read"))
-    return Draft(_line(memory, "lean", t=p(target)), target=target)
+        return Draft(_fact_vote(memory, target, reason), target=target)
+    return None
 
 
 def _compare_candidates(memory: GameMemory, a: Assessment, target: int) -> Draft | None:
@@ -433,7 +512,7 @@ def _wolf_strong(memory: GameMemory, a: Assessment) -> Draft | None:
     for target in wolf_ranked_targets(memory, a, seats) if "fact" in steps else []:
         reason = _reason(memory, a, target, distinguishing=True)
         if reason:
-            return Draft(f"I'm voting {p(target)}. {reason} {_line(memory, 'backs')}", target=target, kind="fact")
+            return Draft(_fact_vote(memory, target, reason), target=target, kind="fact")
     return None
 
 
@@ -499,7 +578,7 @@ def _wolf_public(memory: GameMemory, a: Assessment) -> Draft:
         if accuser is not None:
             return Draft(f"I agree with {p(accuser)}: {p(leader)} looks suspicious.{' ' + fact if fact else ''} Who else sees it?", target=leader)
         if fact:
-            return Draft(f"I'm voting {p(leader)}. {fact} {_line(memory, 'backs')}", target=leader)
+            return Draft(_fact_vote(memory, leader, fact), target=leader)
     return _opening_draft(memory, a)
 
 
@@ -532,10 +611,16 @@ def _accuser_of_us(memory: GameMemory, speech: Speech | None) -> int | None:
     """The first player who accused us in public since our first message."""
     if speech is None or speech.first_seq is None:
         return None
-    me = re.compile(rf"\bPlayer{memory.my_seat}\b")
+    me = re.compile(rf"\bPlayer{memory.my_seat}\b", re.IGNORECASE)
+    address = re.compile(rf"^\s*Player{memory.my_seat}\s*,\s*", re.IGNORECASE)
     for msg in memory.messages[speech.first_seq:]:
-        if msg.day == memory.day and not msg.recipients and msg.sender != memory.my_seat:
-            if me.search(msg.content) and _ACCUSING.search(msg.content):
+        if msg.day != memory.day or msg.recipients or msg.sender == memory.my_seat:
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", msg.content):
+            text, addressed = address.subn("", sentence)
+            if me.search(text) and _ACCUSING.search(text):
+                return msg.sender
+            if addressed and _DIRECT_ACCUSATION.search(text):
                 return msg.sender
     return None
 
@@ -731,19 +816,12 @@ def _abstain_rebuttal(memory: GameMemory, a: Assessment, speech: Speech) -> Draf
     )
 
 
-def _accused_since(memory: GameMemory, a: Assessment, speech: Speech) -> bool:
-    if speech.first_seq is None:
-        return False
-    me = re.compile(rf"\bPlayer{memory.my_seat}\b")
-    for msg in memory.messages[speech.first_seq:]:
-        if msg.day != memory.day or msg.recipients or msg.sender == memory.my_seat or not me.search(msg.content):
-            continue
-        if _ACCUSING.search(msg.content):
-            return True
-    return False
-
-
 _ACCUSING = re.compile(r"\b(?:vote|voting|eliminate|suspect|suspicious|wolf|werewolf|lying|liar|sus)\b", re.IGNORECASE)
+_DIRECT_ACCUSATION = re.compile(
+    r"\b(?:vote|voting|eliminate|suspect)\s+(?:for\s+)?you\b"
+    r"|\byou(?:['’]re| are| look| seem)\s+(?:(?:a|the)\s+)?(?:wolf|werewolf|suspicious|lying|sus)\b",
+    re.IGNORECASE,
+)
 
 
 # ------------------------------------------------------------------ leak check
