@@ -1,5 +1,35 @@
 # Werewolf Agent: Progress and Evals
 
+## v4 (branch `rachel/werewolf-v4`): quick start for the team
+
+v4 is v3's rule-based agent with **blend-in on day 1** turned on by default: on day 1 a plain villager doesn't accuse anyone. They ask the seer to share a result and answer if accused. The seer, wolves, later days and replies are unchanged. To turn it off, set `WEREWOLF_BLEND_IN=0`. The agent calls no LLM, so you only need the Official Agent Key.
+
+```bash
+git clone https://github.com/raych-hub/werewolf-agent.git && cd werewolf-agent
+git checkout rachel/werewolf-v4
+python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+cp .env.example .env        # then paste the team's Official Agent Key into .env
+.venv/bin/python -m pytest -q                                        # 1,210 tests
+.venv/bin/python -m agent --check-tournament --agent agent.werewolf  # setup check, plays nothing
+.venv/bin/python -m agent --match --agent agent.werewolf             # practice matches
+.venv/bin/python -m agent --tournament --agent agent.werewolf        # tournament
+.venv/bin/python scripts/replay_stats.py --since "2026-12-02 00:00" # win rates from logs/ + public replays
+```
+
+**Practice results on 2026-12-02, 12-player tables (v4 = v3 + blend-in):**
+
+| | vs Reference Medium | vs Reference Strong | Both |
+|---|---|---|---|
+| Villager/seer | 3/17 | 10/15 | 13/32 (41%) |
+| Wolf | 4/7 | 2/7 | 6/14 (43%) |
+| All | 7/24 | 12/22 | **19/46 (41%)** |
+
+Reference bots kill our seat on night 1 far more often than other seats, which accounts for most villager losses against Medium. Each game is logged to `logs/` (git-ignored), and the active experiment flags are saved with it.
+
+---
+
+*The sections below were written for v1 (2026-11-26) and are kept for history.*
+
 *Branch `rachel/werewolf-v1` · last updated 2026-11-26 · tournament Wednesday 2026-12-02*
 
 Our Werewolf agent is built through Step 7 of the Build Protocol and **has played a full match on AltruAgent with no errors**. It plays every role with rule-based strategy (no LLM) and talks in the approved message style. In simulation it scores **+0.53 points per game**, against +0.41 for a do-nothing baseline.
