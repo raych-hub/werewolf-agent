@@ -1,6 +1,6 @@
 """Replay real games through the LLM writer and list every line it rewords (v3).
 
-    WEREWOLF_LLM_CACHE=logs/llm_cache_writer.json python scripts/llm_writer_replay.py ../werewolf-agent-v2/logs --games 20
+    WEREWOLF_LLM_CACHE=logs/llm_cache_writer.json python scripts/llm_writer_replay.py logs --games 20
 
 Each log file in the folder is one game as one seat saw it, with the platform's own states. This feeds those states,
 in order, to a fresh agent with the writer on. The opponents' messages are the real ones; our own lines differ from

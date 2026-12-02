@@ -102,6 +102,22 @@ class Report:
                 if d["cause"] == "night_kill":
                     kills += 1
                     seer_kills += d["role"] == SEER
+        # Our villagers and seers: how often the table voted us out, and the share of other players' ballots on us.
+        village = [r for r in self.ours if r.role != WOLF]
+        if village:
+            voted_out = on_us = ballots = 0
+            for rec in village:
+                game = self.results[rec.game]
+                me = game.names[rec.seat]
+                voted_out += any(d["player"] == me and d["cause"] == "vote" for d in game.deaths)
+                for v in game.vote_history:
+                    if me not in v["votes"]:
+                        continue
+                    others = [t for voter, t in v["votes"].items() if voter != me]
+                    ballots += len(others)
+                    on_us += sum(1 for t in others if t == me)
+            out["| our village seat voted out"] = f"{voted_out / len(village):.0%}"
+            out["| ballots on us"] = f"{on_us / max(ballots, 1):.1%}"
         if kills:
             out["| night kills on the seer (games we were a wolf)"] = f"{seer_kills / kills:.0%}"
         # How often our wolf had voted by day for the player the wolves later killed: the tell vote-history bots catch.

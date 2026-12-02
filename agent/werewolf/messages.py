@@ -75,9 +75,26 @@ class Speech:
 
 def plan_message(memory: GameMemory, a: Assessment, speech: Speech) -> Draft | None:
     draft = _plan_message(memory, a, speech)
+    if draft is not None and config.BLEND_IN_DAY1:
+        draft = _blend_in(memory, a, speech, draft)
     if draft is not None and memory.role == WOLF and config.WOLF_DEFER_ACCUSATION:
         draft = _defer_first_accusation(memory, a, draft)
     return draft
+
+
+_BLEND_KEEP = ("reply", "defense", "expose", "counter")
+
+
+def _blend_in(memory: GameMemory, a: Assessment, speech: Speech, draft: Draft) -> Draft:
+    """BLEND_IN_DAY1: on day 1 a villager or seer talks like the rest of the table (asks the seer to share, names no
+    seat) instead of standing out. Kept as is: a seer claim, a trusted wolf result, answers to accusations."""
+    if memory.role == WOLF or not day1.is_first_day(memory) or draft.to is not None or draft.claim:
+        return draft
+    if draft.kind in _BLEND_KEEP or (draft.target is not None and a.trusted.get(draft.target) == WOLF):
+        return draft
+    if draft.kind == "listen":
+        return Draft(_line(memory, "blend_listen"), kind="listen", pause=draft.pause)
+    return Draft(_line(memory, "blend_open"), kind="blend", pause=draft.pause)
 
 
 def _named_by_others(memory: GameMemory, seat: int) -> bool:
@@ -332,6 +349,24 @@ _LINES: dict[str, tuple[str, list[str]]] = {
         ],
     ),
 }
+
+# BLEND_IN_DAY1: the reference villagers' own day-1 register (ask the seer, no seat named, no criticism of the table).
+_LINES["blend_open"] = (
+    "No read yet on my side. Could the seer share their night result? I'll go with the strongest reason given.",
+    [
+        "I have no info yet. If the seer has a result, please share it so we can vote on something real.",
+        "Nothing to go on from me yet. Could the seer share what they found last night?",
+        "No read here either. Does anyone have a seer result to share before we vote?",
+    ],
+)
+_LINES["blend_listen"] = (
+    "Still no read from me. If anyone has the seer's result, now is the time to share it.",
+    [
+        "Same here, no info yet. I'll go with the strongest reason given.",
+        "Still nothing on my side. A seer result would help all of us.",
+        "No new info from me. If the seer found something, please share it.",
+    ],
+)
 
 
 def _line(memory: GameMemory, key: str, **fields: str) -> str:

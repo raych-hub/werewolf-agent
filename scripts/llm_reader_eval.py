@@ -1,6 +1,6 @@
 """What does the LLM reader add on real messages? (v3, build step C1)
 
-    WEREWOLF_LLM_CACHE=logs/llm_cache.json python scripts/llm_reader_eval.py ../werewolf-agent-v2/logs --limit 300
+    WEREWOLF_LLM_CACHE=logs/llm_cache.json python scripts/llm_reader_eval.py logs --limit 300
 
 Reads every distinct public message other players sent in our game logs, reads it with the patterns and with the
 LLM reader, and writes every message where the LLM adds a fact to a review file (Markdown), so a person only checks

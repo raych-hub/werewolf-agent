@@ -128,3 +128,7 @@ def test_a_seer_as_player0_never_names_a_seat_her_own_check_cleared():
     for salt in "abcdefgh":
         m.salt = salt
         assert day1.alternative_target(m) == 6
+
+
+# These tests cover the day-1 talk without BLEND_IN_DAY1 (blend-in has its own tests in test_werewolf_blend_in.py).
+pytestmark = pytest.mark.usefixtures("blend_off")

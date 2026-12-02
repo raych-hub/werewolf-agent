@@ -1,5 +1,7 @@
 """Wolves from day 2: ally note first, then a real fact > word-versus-vote callout > copy the leading accusation."""
 
+import pytest
+
 from agent.werewolf.memory import ChatRecord
 from agent.werewolf.callouts import stated_votes, vote_mismatches
 from agent.werewolf.messages import Speech, leak_check, plan_message, record_sent
@@ -255,3 +257,7 @@ def test_a_wolf_does_not_expose_anyone_and_a_living_seer_claim_is_untouched():
     assert d is None or d.kind != "expose"
     alive = mem(role="villager", me=0, n=7, day=2, messages=[say(2, "I am the seer. Player4 is a wolf.", day=2)])
     assert assess(alive).claim_status[2] != FALSE
+
+
+# These tests cover the day-1 talk without BLEND_IN_DAY1 (blend-in has its own tests in test_werewolf_blend_in.py).
+pytestmark = pytest.mark.usefixtures("blend_off")

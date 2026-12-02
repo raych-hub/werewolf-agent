@@ -96,3 +96,7 @@ def test_forced_role_puts_every_one_of_our_seats_in_that_role():
 def test_forced_role_refuses_when_there_are_not_enough_seats():
     with pytest.raises(ValueError):
         play(WerewolfAgent, games=1, seed=2, players=12, our_seats=2, our_role="seer", seers=1)
+
+
+# These tests cover the day-1 talk without BLEND_IN_DAY1 (blend-in has its own tests in test_werewolf_blend_in.py).
+pytestmark = pytest.mark.usefixtures("blend_off")

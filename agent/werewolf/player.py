@@ -82,6 +82,7 @@ class WerewolfAgent:
             chose=pick.label,
             target=target_seat(pick),
             seconds=round(time.monotonic() - started, 4),
+            flags=config.active_flags(),
             state=_loggable_state(state),
         )
         summary = PUBLIC_SUMMARY.get(self.memory.sub_phase or "", "Decision based on the public record.")
@@ -122,6 +123,7 @@ class WerewolfAgent:
         self._logger(context).write(
             "message",
             day=self.memory.day,
+            flags=config.active_flags(),
             new_messages=[
                 {"seq": m.index, "sender": m.sender, "to": m.recipients, "text": m.content}
                 for m in (getattr(state, "new_messages", None) or [])

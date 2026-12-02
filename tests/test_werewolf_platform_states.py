@@ -135,3 +135,7 @@ def test_strong_day1_opening_says_we_will_vote():
     decision = _validate_message_decision(WerewolfAgent(log=False).choose_message(state, context(state)))
     assert isinstance(decision, SendMessage) and decision.recipients == []
     assert "abstain" not in decision.content.lower() and "I'm voting today" in decision.content
+
+
+# These tests cover the day-1 talk without BLEND_IN_DAY1 (blend-in has its own tests in test_werewolf_blend_in.py).
+pytestmark = pytest.mark.usefixtures("blend_off")

@@ -1,5 +1,7 @@
 """Tests for build step 7: discussion messages in the approved style, and the leak check."""
 
+import pytest
+
 from altruagent import DecisionContext, LegalAction, TERMINATE_MESSAGING
 
 from agent.werewolf.memory import ChatRecord
@@ -210,3 +212,7 @@ def _tables_where_we_are_not_player0(monkeypatch):
     from agent.werewolf import config
 
     monkeypatch.setattr(config, "DAY1_SEAT0_PLAN", False)
+
+
+# These tests cover the day-1 talk without BLEND_IN_DAY1 (blend-in has its own tests in test_werewolf_blend_in.py).
+pytestmark = pytest.mark.usefixtures("blend_off")

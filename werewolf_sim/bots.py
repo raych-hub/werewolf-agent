@@ -19,6 +19,11 @@ a real player. They stand in for the kinds of agents classmates may run:
   would").
 - ``WolfPackBot``: wolves that coordinate: one kill target, one fake seer, a
   backer, and split votes.
+- ``QuestionerBot``: never names a suspect; asks the table open questions, asks
+  one player directly "who would you vote for?", privately probes for the seer,
+  and votes out a player who dodged its direct question (seen in practice,
+  Dec 1: a classmate's "ask, don't accuse" villager, and Reference agents voting
+  out players they call "evasive").
 """
 
 from __future__ import annotations
@@ -569,7 +574,73 @@ class ReferenceLikeBot(StarterBot):
         return super().vote(legal)
 
 
+_OPEN_QUESTIONS = [
+    "What are everyone's thoughts on who might be suspicious? Any claims or observations we should discuss?",
+    "I have no read yet. What has everyone noticed so far?",
+    "Before we vote, what is everyone going on? Any claims or observations?",
+]
+
+
+class QuestionerBot(StarterBot):
+    """Asks, never accuses. Each day: one open question to the table, then one direct question to a player who has
+    not named anyone today ("PlayerX, who would you vote for right now, and why?"), and once a game a private
+    message probing for the seer. At the vote it backs a player who dodged its direct question (answered without
+    naming anyone) 70% of the time; otherwise it votes like the starter. Wolves do all of this too, as cover."""
+
+    _asked: dict | None = None  # day -> (seat asked, message count when asked)
+    _probed = False
+
+    def _named_someone_today(self, seat: int, after_seq: int = -1) -> bool:
+        return any(
+            msg.sender == seat and not msg.recipients and msg.seq > after_seq
+            and any(int(s) != seat for s in _NAMED.findall(msg.content))
+            for msg in self.memory.messages_today()
+        )
+
+    def message(self, count: int) -> Any:
+        m = self.memory
+        if self._asked is None:
+            self._asked = {}
+        if m.role == WOLF and m.allies and count == 0:
+            living = sorted(a for a in m.allies if a in m.alive)
+            targets = sorted(s for s in m.alive if s not in m.allies and s != m.my_seat)
+            if living and targets:
+                return SendMessage(f"Kill Player{self.rng.choice(targets)} tonight.", [living[0]])
+        if m.role == SEER:
+            wolves = [s for s, r in m.seer_results.items() if r == WOLF and s in m.alive]
+            if wolves and count <= 1:
+                return SendMessage(f"I am the seer. Player{wolves[0]} is a WOLF. Vote Player{wolves[0]}.")
+        spoken_public = sum(1 for msg in m.messages_today() if msg.sender == m.my_seat and not msg.recipients)
+        if spoken_public == 0:
+            return SendMessage(self.rng.choice(_OPEN_QUESTIONS))
+        if m.day not in self._asked:
+            others = [s for s in sorted(m.alive) if s != m.my_seat and not (m.role == WOLF and s in m.allies)]
+            quiet = [s for s in others if not self._named_someone_today(s)]
+            if quiet:
+                seat = self.rng.choice(quiet)
+                self._asked[m.day] = (seat, max((msg.seq for msg in m.messages), default=-1))
+                return SendMessage(f"Player{seat}, who would you vote for right now, and why?")
+        if not self._probed:
+            others = [s for s in sorted(m.alive) if s != m.my_seat and not (m.role == WOLF and s in m.allies)]
+            if others:
+                self._probed = True
+                return SendMessage("Between us: if you're the seer, who did you check last night?", [self.rng.choice(others)])
+        return None
+
+    def vote(self, legal: list) -> Any:
+        m = self.memory
+        asked = (self._asked or {}).get(m.day)
+        if asked is not None and m.role != SEER:
+            seat, seq = asked
+            if seat in m.alive and not self._named_someone_today(seat, seq) and self.rng.random() < 0.7:
+                for action in legal:
+                    if target_seat(action) == seat:
+                        return action
+        return super().vote(legal)
+
+
 BOT_TYPES = {
+    "questioner": QuestionerBot,
     "reference_like": ReferenceLikeBot,
     "strategist": StrategistBot,
     "self_preserver": SelfPreserverBot,
@@ -597,7 +668,13 @@ CLASSMATE_MIX = ["vote_history", "vote_history", "starter", "vote_history", "lia
 SELFISH_MIX = ["self_preserver"] * 6 + ["starter"] * 3 + ["placeholder"] * 2
 PACK_MIX = ["wolf_pack"] * 8 + ["starter"] * 3
 
-MIXES = {"default": DEFAULT_MIX, "classmates": CLASSMATE_MIX, "selfish": SELFISH_MIX, "pack": PACK_MIX}
+# Half the table asks questions and never accuses (QuestionerBot); a 7-player table gets 3 questioners, 2 vote_history,
+# 1 starter.
+QUESTIONER_MIX = ["questioner", "vote_history", "questioner", "starter", "questioner", "vote_history",
+                  "questioner", "starter", "questioner", "vote_history", "liar"]
+
+MIXES = {"default": DEFAULT_MIX, "classmates": CLASSMATE_MIX, "selfish": SELFISH_MIX, "pack": PACK_MIX,
+         "questioners": QUESTIONER_MIX}
 
 
 def _targets(legal: list) -> list:

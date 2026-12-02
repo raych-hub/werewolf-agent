@@ -292,3 +292,22 @@ DAY1_SEAT0_PLAN = True
 # cannot write (message senders, the published vote tally, revealed roles), never with anything they said.
 # At most this many accusers are answered a day, one answer each.
 ACCUSATION_MAX_REPLIES = 2
+
+# Blend in on day 1 (on by default; WEREWOLF_BLEND_IN=0 turns it off). In 184 practice replays our seat drew about 1.5x
+# the day-1 votes of a reference villager, and against Medium our villager was killed on night 1 72% of the time after
+# 3+ day-1 messages vs 33-43% after 1-2, 69% after naming a seat vs 36%. Nearly every reference villager's day-1 line
+# asks the seer to share; ours never did, and the Player0 "placeholder vote on the lowest seat" line drew 5 votes both
+# times. A villager or seer (not a wolf) on day 1 says only cooperative lines that ask the seer to share and
+# name no seat: no suspect, no seat-0 speech. A seer claim, a trusted wolf result and answers to accusations are kept.
+# Votes are unchanged.
+# Simulation (Dec 2): -0.01 to -0.05 points per villager game on every mix (we are voted out less, but the village
+# lands fewer votes on wolves). Practice vs Reference bots (17 villager/seer games): village win 33% vs Medium
+# (14% before) and 75% vs Strong (47% before). Turned on for the practice result; revisit with more games.
+BLEND_IN_DAY1 = os.environ.get("WEREWOLF_BLEND_IN", "1") == "1"
+
+# Experiment flags, recorded in every game log so results can be split by what was on (scripts/replay_stats.py).
+EXPERIMENT_FLAGS = ("BLEND_IN_DAY1",)
+
+
+def active_flags() -> list[str]:
+    return [name for name in EXPERIMENT_FLAGS if globals().get(name)]
